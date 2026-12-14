@@ -4,14 +4,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#0a0b12">
-  <meta name="description" content="Subspace — a first-person 3D arcade runner through a collapsing fractal station. Dodge lasers, thread the gaps, and breach deeper into subspace.">
+  <meta name="description" content="Subspace — a futuristic parkour runner. Jump, slide, and dash through a neon city and see how far you can go.">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <title>SUBSPACE</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="preload" href="assets/fonts/orbitron-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="assets/fonts/orbitron-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="assets/fonts/orbitron-latin-900-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/rubik-wet-paint-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/rubik-marker-hatch-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -27,11 +26,11 @@
   <div id="hud" class="hidden" aria-live="polite">
     <div class="hud-top">
       <div class="hud-left">
-        <div class="hud-label">DEPTH</div>
+        <div class="hud-label">SCORE</div>
         <div id="hud-score" class="hud-value">0</div>
       </div>
       <div class="hud-center">
-        <div id="hud-sector" class="hud-sector">SECTOR 01 // CYAN VEIL</div>
+        <div id="hud-sector" class="hud-sector">ZONE 1 // NEON DISTRICT</div>
       </div>
       <div class="hud-right">
         <div class="hud-label">BEST</div>
@@ -40,19 +39,19 @@
     </div>
     <div class="hud-bottom">
       <div class="hud-shield-wrap">
-        <span class="hud-label">SHIELD</span>
-        <div id="hud-shield" class="shield-pips" aria-label="Shield level">
+        <span class="hud-label">LIVES</span>
+        <div id="hud-shield" class="shield-pips" aria-label="Lives remaining">
           <span class="pip active"></span>
           <span class="pip active"></span>
           <span class="pip active"></span>
         </div>
       </div>
       <div class="hud-boost-wrap">
-        <span class="hud-label">BOOST</span>
+        <span class="hud-label">DASH</span>
         <div class="boost-track">
           <div id="hud-boost-bar" class="boost-bar"></div>
         </div>
-        <span id="hud-boost-hint" class="hud-hint">SPACE</span>
+        <span id="hud-boost-hint" class="hud-hint">SHIFT</span>
       </div>
     </div>
     <div id="hud-fps" class="hud-fps hidden">60 FPS</div>
@@ -84,18 +83,18 @@
           <circle cx="32" cy="32" r="2.2" fill="#00f5ff"/>
         </svg>
       </div>
-      <p class="eyebrow">HAZE PROTOCOL // FRACTAL STATION</p>
+      <p class="eyebrow">FUTURE PARKOUR</p>
       <h1 class="title">
         <span class="title-main">SUBSPACE</span>
       </h1>
-      <p class="tagline">Navigate the breach. Don't touch the grid.</p>
+      <p class="tagline">Run. Jump. Slide. Don't wipe out.</p>
 
       <div class="menu-actions">
         <button id="btn-play" class="btn-primary" type="button">
           <span class="btn-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M8 5.5v13l11-6.5L8 5.5z"/></svg>
           </span>
-          <span class="btn-label">BREACH</span>
+          <span class="btn-label">PLAY</span>
         </button>
         <button id="btn-settings" class="btn-secondary" type="button">
           <span class="btn-icon" aria-hidden="true">
@@ -110,29 +109,31 @@
 
       <div class="menu-meta">
         <div class="meta-item">
-          <span class="meta-label">BEST DEPTH</span>
-          <span id="menu-best" class="meta-value">0 m</span>
+          <span class="meta-label">BEST SCORE</span>
+          <span id="menu-best" class="meta-value">0</span>
         </div>
       </div>
 
       <div class="controls-hint">
         <div class="hint-group hint-desktop">
-          <span class="hint-key">W A S D</span><span class="hint-text">move</span>
+          <span class="hint-key">SPACE</span><span class="hint-text">jump</span>
           <span class="hint-sep">/</span>
-          <span class="hint-key">SPACE</span><span class="hint-text">boost</span>
+          <span class="hint-key">DOWN</span><span class="hint-text">slide</span>
+          <span class="hint-sep">/</span>
+          <span class="hint-key">SHIFT</span><span class="hint-text">dash</span>
           <span class="hint-sep">/</span>
           <span class="hint-key">ESC</span><span class="hint-text">pause</span>
         </div>
         <div class="hint-group hint-touch">
-          <span class="hint-text">Drag to move</span>
+          <span class="hint-text">Tap JUMP to leap</span>
           <span class="hint-sep">·</span>
-          <span class="hint-text">Tap BOOST to dash</span>
+          <span class="hint-text">Tap SLIDE to duck</span>
         </div>
       </div>
     </div>
     <div class="menu-corner menu-corner-tl" aria-hidden="true"></div>
     <div class="menu-corner menu-corner-br" aria-hidden="true"></div>
-    <p class="build-tag">v1.0 // PROJECT SUBSPACE</p>
+    <p class="build-tag">PROJECT SUBSPACE</p>
   </div>
 
   <!-- Settings panel -->
@@ -140,7 +141,7 @@
     <div class="panel">
       <div class="panel-header">
         <div>
-          <p class="eyebrow">SYSTEM</p>
+          <p class="eyebrow">OPTIONS</p>
           <h2 class="panel-title">SETTINGS</h2>
         </div>
         <button id="btn-settings-close" class="btn-icon-only" type="button" aria-label="Close settings">
@@ -153,8 +154,21 @@
       <div class="settings-list">
         <label class="setting-row">
           <div class="setting-info">
+            <span class="setting-name">View Mode</span>
+            <span class="setting-desc">Switch between 3D and 2D for performance or style</span>
+          </div>
+          <div class="setting-control">
+            <button id="set-view" class="toggle" type="button" data-value="3d" aria-pressed="true">
+              <span class="toggle-knob"></span>
+              <span class="toggle-label">3D</span>
+            </button>
+          </div>
+        </label>
+
+        <label class="setting-row">
+          <div class="setting-info">
             <span class="setting-name">Music</span>
-            <span class="setting-desc">Ambient synth volume</span>
+            <span class="setting-desc">Background music volume</span>
           </div>
           <div class="setting-control">
             <input id="set-music" type="range" min="0" max="100" value="60" class="slider">
@@ -164,8 +178,8 @@
 
         <label class="setting-row">
           <div class="setting-info">
-            <span class="setting-name">SFX</span>
-            <span class="setting-desc">Effects and feedback volume</span>
+            <span class="setting-name">Sound Effects</span>
+            <span class="setting-desc">Jumps, hits, and pickup sounds</span>
           </div>
           <div class="setting-control">
             <input id="set-sfx" type="range" min="0" max="100" value="80" class="slider">
@@ -176,7 +190,7 @@
         <label class="setting-row">
           <div class="setting-info">
             <span class="setting-name">Screen Shake</span>
-            <span class="setting-desc">Camera impact feedback</span>
+            <span class="setting-desc">Camera shake on hits and landings</span>
           </div>
           <div class="setting-control">
             <button id="set-shake" class="toggle" type="button" data-value="on" aria-pressed="true">
@@ -189,7 +203,7 @@
         <label class="setting-row">
           <div class="setting-info">
             <span class="setting-name">Graphics</span>
-            <span class="setting-desc">Higher = more particles &amp; glow</span>
+            <span class="setting-desc">Higher = more detail and effects</span>
           </div>
           <div class="setting-control">
             <button id="set-quality" class="toggle" type="button" data-value="high" aria-pressed="true">
@@ -202,7 +216,7 @@
         <label class="setting-row">
           <div class="setting-info">
             <span class="setting-name">Show FPS</span>
-            <span class="setting-desc">Performance counter</span>
+            <span class="setting-desc">Show frame rate counter</span>
           </div>
           <div class="setting-control">
             <button id="set-fps" class="toggle" type="button" data-value="off" aria-pressed="false">
@@ -214,7 +228,7 @@
       </div>
 
       <div class="panel-footer">
-        <button id="btn-reset-score" class="btn-tertiary" type="button">Reset best depth</button>
+        <button id="btn-reset-score" class="btn-tertiary" type="button">Reset best score</button>
         <button id="btn-settings-done" class="btn-primary btn-small" type="button">DONE</button>
       </div>
     </div>
@@ -223,8 +237,8 @@
   <!-- Pause overlay -->
   <div id="pause" class="overlay hidden">
     <div class="panel panel-compact">
-      <p class="eyebrow">SYSTEM HOLD</p>
-      <h2 class="panel-title">PAUSED</h2>
+      <p class="eyebrow">PAUSED</p>
+      <h2 class="panel-title">TAKE A BREATHER</h2>
       <div class="menu-actions">
         <button id="btn-resume" class="btn-primary" type="button">
           <span class="btn-label">RESUME</span>
@@ -239,20 +253,20 @@
   <!-- Game over screen -->
   <div id="gameover" class="overlay hidden">
     <div class="menu-inner">
-      <p class="eyebrow danger">SIGNAL LOST</p>
+      <p class="eyebrow danger">WIPEOUT!</p>
       <h2 class="title title-dead">
-        <span class="title-main">BREACH FAILED</span>
+        <span class="title-main">CRASHED</span>
       </h2>
-      <p id="death-reason" class="tagline">Hull integrity collapsed.</p>
+      <p id="death-reason" class="tagline">You hit an obstacle. Shake it off!</p>
 
       <div class="score-card">
         <div class="score-card-row">
-          <span class="score-card-label">DEPTH REACHED</span>
-          <span id="go-score" class="score-card-value">0 m</span>
+          <span class="score-card-label">SCORE</span>
+          <span id="go-score" class="score-card-value">0</span>
         </div>
         <div class="score-card-row">
-          <span class="score-card-label">BEST DEPTH</span>
-          <span id="go-best" class="score-card-value dim">0 m</span>
+          <span class="score-card-label">BEST SCORE</span>
+          <span id="go-best" class="score-card-value dim">0</span>
         </div>
         <div id="go-new-best" class="new-best hidden">NEW RECORD</div>
       </div>
@@ -264,7 +278,7 @@
               <path d="M4 4v5h.582m14.356 2A8.001 8.001 0 0 0 4.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 0 1-13.357 2m13.357-2H15"/>
             </svg>
           </span>
-          <span class="btn-label">RETRY</span>
+          <span class="btn-label">TRY AGAIN</span>
         </button>
         <button id="btn-menu" class="btn-secondary" type="button">
           <span class="btn-label">MENU</span>
@@ -275,16 +289,35 @@
 
   <!-- Touch controls -->
   <div id="touch-controls" class="touch-controls hidden" aria-hidden="true">
-    <div id="joystick-zone" class="joystick-zone">
-      <div id="joystick-base" class="joystick-base">
-        <div id="joystick-knob" class="joystick-knob"></div>
-      </div>
-      <div class="joystick-hint">MOVE</div>
+    <div class="touch-left">
+      <button id="btn-slide" class="touch-btn touch-btn-slide" type="button" aria-label="Slide">
+        <span class="touch-btn-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 18h14"/>
+            <path d="M7 14l4-4 3 3 3-3"/>
+          </svg>
+        </span>
+        <span class="touch-btn-label">SLIDE</span>
+      </button>
     </div>
-    <div class="boost-zone">
-      <button id="btn-boost" class="boost-btn" type="button">
-        <span class="boost-btn-ring"></span>
-        <span class="boost-btn-label">BOOST</span>
+    <div class="touch-right">
+      <button id="btn-dash" class="touch-btn touch-btn-dash" type="button" aria-label="Dash">
+        <span class="touch-btn-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M13 5l7 7-7 7"/>
+            <path d="M4 12h16"/>
+          </svg>
+        </span>
+        <span class="touch-btn-label">DASH</span>
+      </button>
+      <button id="btn-jump" class="touch-btn touch-btn-jump" type="button" aria-label="Jump">
+        <span class="touch-btn-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 19V5"/>
+            <path d="M6 11l6-6 6 6"/>
+          </svg>
+        </span>
+        <span class="touch-btn-label">JUMP</span>
       </button>
     </div>
   </div>

@@ -2,50 +2,48 @@ import * as THREE from './three.module.js';
 import { AudioManager } from './audio.js';
 
 /* =========================================================
-   SUBSPACE — Main Game
-   A first-person 3D endless runner through a fractal station.
+   SUBSPACE — Futuristic Parkour Runner
+   Run, jump, slide, and dash through a neon city.
    ========================================================= */
 
 /* -------------------- Constants -------------------- */
-const TUNNEL_HALF = 3.6;          // player movement bounds (x/y)
-const TUNNEL_RADIUS = 5.2;        // visual tunnel radius
-const TUNNEL_SIDES = 8;           // octagon
-const RING_SPACING = 2.0;
-const RINGS_AHEAD = 90;
-const RINGS_BEHIND = 10;
+const GROUND_Y = 0;
+const GRAVITY = 42;
+const JUMP_VELOCITY = 15.5;
+const JUMP_CUT_MULT = 0.45;       // release jump early = shorter hop
+const DOUBLE_JUMP_VELOCITY = 13.5;
+const MAX_FALL_SPEED = -28;
 
-const BASE_SPEED = 22;            // units/sec forward
-const MAX_SPEED = 52;
-const SPEED_RAMP = 0.28;          // speed gained per second
-const STRAFE_SPEED = 11.5;        // units/sec lateral
-const STRAFE_LERP = 12;           // smoothing
-const BOUNDS = 2.85;              // player clamp
+const BASE_SPEED = 10;
+const MAX_SPEED = 24;
+const SPEED_RAMP = 0.0018;        // per unit distance
 
-const BOOST_MULT = 2.1;
-const BOOST_DURATION = 0.42;
-const BOOST_COOLDOWN = 2.4;
+const SLIDE_DURATION = 0.65;
+const SLIDE_COOLDOWN = 0.1;
 
-const MAX_SHIELD = 3;
-const INVULN_TIME = 1.6;
+const DASH_SPEED_MULT = 1.8;
+const DASH_DURATION = 0.28;
+const DASH_COOLDOWN = 2.2;
 
-const SPAWN_AHEAD = 140;          // distance ahead of camera to spawn hazards
-const DESPAWN_BEHIND = 12;        // distance behind camera to recycle
+const MAX_LIVES = 3;
+const INVULN_TIME = 1.5;
 
-const ORB_SCORE = 50;
-const ORB_RADIUS = 0.55;
-const PICKUP_RADIUS = 1.35;
+const PLAYER_X = 0;               // player stays at fixed x in world space; world moves
+const PLAYER_Z = 0;
 
-const SECTOR_LENGTH = 420;        // depth units per sector color shift
+const OBSTACLE_SPAWN_AHEAD = 55;
+const OBSTACLE_DESPAWN_BEHIND = 14;
 
-const STORAGE_KEY = 'subspace_v1_settings';
-const BEST_KEY = 'subspace_v1_best';
+const ORB_SCORE = 25;
 
-const SECTORS = [
-  { name: 'SECTOR 01 // CYAN VEIL',     color: 0x00f5ff, fog: 0x050a0f, accent: '#00f5ff' },
-  { name: 'SECTOR 02 // VIOLET DRIFT',  color: 0xb06cff, fog: 0x090612, accent: '#b06cff' },
-  { name: 'SECTOR 03 // AMBER BREACH',  color: 0xffb44a, fog: 0x100a04, accent: '#ffb44a' },
-  { name: 'SECTOR 04 // CRIMSON DEEP',  color: 0xff4d6d, fog: 0x120608, accent: '#ff4d6d' },
-  { name: 'SECTOR 05 // WHITE FRACTURE',color: 0xd8fbff, fog: 0x0a1012, accent: '#d8fbff' },
+const STORAGE_KEY = 'subspace_v2_settings';
+const BEST_KEY = 'subspace_v2_best';
+
+const ZONES = [
+  { name: 'ZONE 1 // NEON DISTRICT',   ground: 0x1a1f35, accent: 0x00f5ff, accent2: 0xff2d78, fog: 0x0b1020, sky: 0x0b1020 },
+  { name: 'ZONE 2 // SUNSET STRIP',    ground: 0x2a1a2e, accent: 0xffb84a, accent2: 0xff5ea8, fog: 0x1a0f1f, sky: 0x1a0f1f },
+  { name: 'ZONE 3 // SKYLINE RUN',     ground: 0x142235, accent: 0x7dffb0, accent2: 0x00f5ff, fog: 0x08141d, sky: 0x08141d },
+  { name: 'ZONE 4 // MIDNIGHT GRID',   ground: 0x1c1430, accent: 0xc08bff, accent2: 0xff6fb1, fog: 0x0e0818, sky: 0x0e0818 },
 ];
 
 /* -------------------- Utilities -------------------- */
@@ -53,12 +51,11 @@ function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
 function lerp(a, b, t) { return a + (b - a) * t; }
 function damp(a, b, lambda, dt) { return lerp(a, b, 1 - Math.exp(-lambda * dt)); }
 function rand(min, max) { return Math.random() * (max - min) + min; }
-function randInt(min, max) { return Math.floor(rand(min, max + 1)); }
 function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
-function easeOutQuad(t) { return 1 - (1 - t) * (1 - t); }
 
 /* -------------------- Settings -------------------- */
 const defaultSettings = {
+  view: '3d',       // '3d' | '2d'
   music: 0.6,
   sfx: 0.8,
   shake: 'on',      // 'on' | 'reduced' | 'off'
@@ -103,7 +100,6 @@ const hudSector = document.getElementById('hud-sector');
 const hudShield = document.getElementById('hud-shield');
 const hudBoostBar = document.getElementById('hud-boost-bar');
 const hudFps = document.getElementById('hud-fps');
-const hudBoostHint = document.getElementById('hud-boost-hint');
 
 const menuBest = document.getElementById('menu-best');
 const goScore = document.getElementById('go-score');
@@ -121,6 +117,7 @@ const btnQuit = document.getElementById('btn-quit');
 const btnRetry = document.getElementById('btn-retry');
 const btnMenu = document.getElementById('btn-menu');
 
+const setView = document.getElementById('set-view');
 const setMusic = document.getElementById('set-music');
 const setSfx = document.getElementById('set-sfx');
 const setMusicVal = document.getElementById('set-music-val');
@@ -130,10 +127,9 @@ const setQuality = document.getElementById('set-quality');
 const setFps = document.getElementById('set-fps');
 
 const touchControls = document.getElementById('touch-controls');
-const joystickZone = document.getElementById('joystick-zone');
-const joystickBase = document.getElementById('joystick-base');
-const joystickKnob = document.getElementById('joystick-knob');
-const btnBoost = document.getElementById('btn-boost');
+const btnJump = document.getElementById('btn-jump');
+const btnSlide = document.getElementById('btn-slide');
+const btnDash = document.getElementById('btn-dash');
 
 /* -------------------- Audio -------------------- */
 const audio = new AudioManager();
@@ -142,50 +138,61 @@ const audio = new AudioManager();
 const state = {
   mode: 'menu', // 'menu' | 'playing' | 'paused' | 'dead'
   score: 0,
-  displayScore: 0,
   best: loadBest(),
-  shield: MAX_SHIELD,
+  lives: MAX_LIVES,
   speed: BASE_SPEED,
-  boostTimer: 0,
-  boostCooldown: 0,
-  invuln: 0,
-  shake: 0,
-  shakeDecay: 6,
-  hitFlash: 0,
-  time: 0,
   distance: 0,
-  sectorIndex: 0,
-  lastSectorIndex: -1,
-  spawnZ: -40,         // next hazard spawn position (negative = ahead)
-  orbSpawnZ: -30,
-  startedAt: 0,
-  deathReason: 'Hull integrity collapsed.',
+  time: 0,
+
   // player
   px: 0,
   py: 0,
-  vx: 0,
   vy: 0,
-  // camera roll
-  roll: 0,
+  onGround: true,
+  canDoubleJump: true,
+  jumpHeld: false,
+  sliding: false,
+  slideTimer: 0,
+  dashing: false,
+  dashTimer: 0,
+  dashCooldown: 0,
+  invuln: 0,
+
+  // world
+  shake: 0,
+  shakeDecay: 6,
+  zoneIndex: 0,
+  lastZoneIndex: -1,
+  spawnX: 30,
+  orbSpawnX: 18,
+
   // input
-  inputX: 0,
-  inputY: 0,
-  boostQueued: false,
+  jumpQueued: false,
+  slideQueued: false,
+  dashQueued: false,
+
+  // camera
+  camX: 0,
+  camY: 2,
+
   // fps
   fpsAccum: 0,
   fpsFrames: 0,
   fpsValue: 60,
-  fpsTimer: 0,
 };
 
 /* -------------------- Three.js Setup -------------------- */
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x05080d);
-scene.fog = new THREE.FogExp2(0x05080d, 0.0125);
+scene.background = new THREE.Color(0x0b1020);
+scene.fog = new THREE.Fog(0x0b1020, 30, 120);
 
-const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 220);
-camera.position.set(0, 0, 5);
-camera.lookAt(0, 0, -10);
+const perspectiveCamera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 260);
+const orthoCamera = new THREE.OrthographicCamera(-10, 10, 10, -10, 0.1, 260);
+
+function getActiveCamera() {
+  return settings.view === '2d' ? orthoCamera : perspectiveCamera;
+}
+let camera = getActiveCamera();
 
 const renderer = new THREE.WebGLRenderer({
   antialias: settings.quality === 'high',
@@ -195,7 +202,7 @@ const renderer = new THREE.WebGLRenderer({
 });
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(getPixelRatio());
-renderer.setClearColor(0x05080d, 1);
+renderer.setClearColor(0x0b1020, 1);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 root.appendChild(renderer.domElement);
 
@@ -206,349 +213,95 @@ function getPixelRatio() {
 
 function applyQuality() {
   renderer.setPixelRatio(getPixelRatio());
-  // Note: antialias can't be toggled post-creation; we accept the initial setting.
-  // Particle counts are adjusted at spawn time.
 }
 
-window.addEventListener('resize', onResize);
-function onResize() {
+function updateCameraProjection() {
   const w = window.innerWidth;
   const h = window.innerHeight;
-  camera.aspect = w / h;
-  camera.updateProjectionMatrix();
+  const aspect = w / h;
+
+  perspectiveCamera.aspect = aspect;
+  perspectiveCamera.updateProjectionMatrix();
+
+  // Orthographic: keep a fixed vertical view size
+  const viewH = 12;
+  const viewW = viewH * aspect;
+  orthoCamera.left = -viewW / 2;
+  orthoCamera.right = viewW / 2;
+  orthoCamera.top = viewH / 2;
+  orthoCamera.bottom = -viewH / 2;
+  orthoCamera.updateProjectionMatrix();
+
   renderer.setSize(w, h);
 }
 
+window.addEventListener('resize', updateCameraProjection);
+
 /* -------------------- Lights -------------------- */
-// Using MeshBasicMaterial throughout for performance and a stylized neon look.
-// (No lights needed.)
+const ambient = new THREE.AmbientLight(0xffffff, 0.72);
+scene.add(ambient);
 
-/* -------------------- Shared materials / geometries -------------------- */
-const matCyan = new THREE.MeshBasicMaterial({ color: 0x00f5ff, transparent: true, opacity: 0.85 });
-const matCyanDim = new THREE.MeshBasicMaterial({ color: 0x00f5ff, transparent: true, opacity: 0.25 });
-const matMagenta = new THREE.MeshBasicMaterial({ color: 0xff2d78, transparent: true, opacity: 0.9 });
-const matOrange = new THREE.MeshBasicMaterial({ color: 0xff7a2a, transparent: true, opacity: 0.9 });
-const matWhite = new THREE.MeshBasicMaterial({ color: 0xe8fbff, transparent: true, opacity: 0.9 });
-const matOrb = new THREE.MeshBasicMaterial({ color: 0x7fffff, transparent: true, opacity: 0.95 });
-const matOrbGlow = new THREE.MeshBasicMaterial({ color: 0x00f5ff, transparent: true, opacity: 0.18 });
+const dirLight = new THREE.DirectionalLight(0xffffff, 0.85);
+dirLight.position.set(6, 12, 8);
+scene.add(dirLight);
 
-const railMat = new THREE.LineBasicMaterial({ color: 0x00f5ff, transparent: true, opacity: 0.22 });
-const ringMatBase = () => new THREE.LineBasicMaterial({ color: 0x00f5ff, transparent: true, opacity: 0.35 });
+const backGlow = new THREE.PointLight(0x00f5ff, 0.8, 80);
+backGlow.position.set(0, 5, 5);
+scene.add(backGlow);
 
-const boxGeo = new THREE.BoxGeometry(1, 1, 1);
-const sphereGeo = new THREE.SphereGeometry(1, 10, 10);
-const octaGeo = new THREE.OctahedronGeometry(1, 0);
-const torusGeo = new THREE.TorusGeometry(1, 0.06, 8, 24);
-
-/* -------------------- Tunnel -------------------- */
-const tunnelGroup = new THREE.Group();
-scene.add(tunnelGroup);
-
-const tunnel = {
-  rings: [],
-  rails: [],
-  extraRings: [],
-  lastColor: new THREE.Color(0x00f5ff),
-  targetColor: new THREE.Color(0x00f5ff),
-};
-
-function makeOctagonPoints(radius, sides = TUNNEL_SIDES) {
-  const pts = [];
-  for (let i = 0; i < sides; i++) {
-    const a = (i / sides) * Math.PI * 2 - Math.PI / 2;
-    pts.push(new THREE.Vector3(Math.cos(a) * radius, Math.sin(a) * radius, 0));
-  }
-  return pts;
-}
-
-function makeRing(radius, color, opacity) {
-  const pts = makeOctagonPoints(radius);
-  pts.push(pts[0].clone());
-  const geo = new THREE.BufferGeometry().setFromPoints(pts);
-  const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity });
-  return new THREE.Line(geo, mat);
-}
-
-function makeSquareRing(size, color, opacity) {
-  const s = size;
-  const pts = [
-    new THREE.Vector3(-s, -s, 0),
-    new THREE.Vector3(s, -s, 0),
-    new THREE.Vector3(s, s, 0),
-    new THREE.Vector3(-s, s, 0),
-    new THREE.Vector3(-s, -s, 0),
-  ];
-  const geo = new THREE.BufferGeometry().setFromPoints(pts);
-  const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity });
-  return new THREE.Line(geo, mat);
-}
-
-function initTunnel() {
-  // Clear existing
-  for (const r of tunnel.rings) { tunnelGroup.remove(r); r.geometry.dispose(); r.material.dispose(); }
-  for (const r of tunnel.extraRings) { tunnelGroup.remove(r); r.geometry.dispose(); r.material.dispose(); }
-  for (const r of tunnel.rails) { tunnelGroup.remove(r); r.geometry.dispose(); r.material.dispose(); }
-  tunnel.rings.length = 0;
-  tunnel.extraRings.length = 0;
-  tunnel.rails.length = 0;
-
-  const total = RINGS_AHEAD + RINGS_BEHIND;
-  for (let i = 0; i < total; i++) {
-    const ring = makeRing(TUNNEL_RADIUS, 0x00f5ff, 0.28);
-    ring.userData.baseOpacity = 0.28;
-    tunnelGroup.add(ring);
-    tunnel.rings.push(ring);
-  }
-
-  // Inner accent rings every 6 rings
-  for (let i = 0; i < Math.floor(total / 6); i++) {
-    const inner = makeRing(TUNNEL_RADIUS * 0.45, 0x00f5ff, 0.08);
-    inner.userData.baseOpacity = 0.08;
-    inner.userData.isInner = true;
-    tunnelGroup.add(inner);
-    tunnel.extraRings.push(inner);
-  }
-
-  // Longitudinal rails at octagon corners (pick 4)
-  const railIndices = [0, 2, 4, 6];
-  for (const idx of railIndices) {
-    const a = (idx / TUNNEL_SIDES) * Math.PI * 2 - Math.PI / 2;
-    const x = Math.cos(a) * TUNNEL_RADIUS;
-    const y = Math.sin(a) * TUNNEL_RADIUS;
-    const pts = [new THREE.Vector3(x, y, 0), new THREE.Vector3(x, y, -1)];
-    const geo = new THREE.BufferGeometry().setFromPoints(pts);
-    const mat = new THREE.LineBasicMaterial({ color: 0x00f5ff, transparent: true, opacity: 0.18 });
-    const line = new THREE.Line(geo, mat);
-    line.userData.railX = x;
-    line.userData.railY = y;
-    line.frustumCulled = false;
-    tunnelGroup.add(line);
-    tunnel.rails.push(line);
-  }
-
-  tunnel.lastColor.set(0x00f5ff);
-  tunnel.targetColor.set(0x00f5ff);
-}
-
-function updateTunnel(cameraZ, sectorColor) {
-  tunnel.targetColor.set(sectorColor);
-  tunnel.lastColor.lerp(tunnel.targetColor, 0.03);
-
-  const total = RINGS_AHEAD + RINGS_BEHIND;
-  const startZ = Math.floor(cameraZ / RING_SPACING) * RING_SPACING + RINGS_BEHIND * RING_SPACING;
-
-  for (let i = 0; i < total; i++) {
-    const ring = tunnel.rings[i];
-    const z = startZ - i * RING_SPACING;
-    ring.position.set(0, 0, z);
-    ring.material.color.copy(tunnel.lastColor);
-
-    // Fade rings near camera and far away
-    const dist = Math.abs(z - cameraZ);
-    const fadeNear = clamp((dist - 1) / 6, 0, 1);
-    const fadeFar = clamp(1 - (dist - 120) / 60, 0, 1);
-    const pulse = 1 + 0.06 * Math.sin(state.time * 1.2 + z * 0.15);
-    ring.material.opacity = ring.userData.baseOpacity * fadeNear * fadeFar * pulse;
-
-    // Slight rotation for fractal feel
-    ring.rotation.z = Math.sin(z * 0.03 + state.time * 0.15) * 0.04;
-  }
-
-  // Inner rings
-  for (let i = 0; i < tunnel.extraRings.length; i++) {
-    const ring = tunnel.extraRings[i];
-    const z = startZ - i * 6 * RING_SPACING;
-    ring.position.set(0, 0, z);
-    ring.material.color.copy(tunnel.lastColor);
-    const dist = Math.abs(z - cameraZ);
-    const fadeNear = clamp((dist - 1) / 6, 0, 1);
-    const fadeFar = clamp(1 - (dist - 120) / 60, 0, 1);
-    ring.material.opacity = ring.userData.baseOpacity * fadeNear * fadeFar;
-    ring.rotation.z = -state.time * 0.12 + z * 0.05;
-  }
-
-  // Rails
-  const railFront = cameraZ + 10;
-  const railBack = cameraZ - RINGS_AHEAD * RING_SPACING;
-  for (const rail of tunnel.rails) {
-    const x = rail.userData.railX;
-    const y = rail.userData.railY;
-    const pos = rail.geometry.attributes.position;
-    pos.setXYZ(0, x, y, railFront);
-    pos.setXYZ(1, x, y, railBack);
-    pos.needsUpdate = true;
-    rail.material.color.copy(tunnel.lastColor);
-    rail.material.opacity = 0.16;
+function applyViewMode() {
+  camera = getActiveCamera();
+  updateCameraProjection();
+  // In 2D mode, reduce fog a bit for clarity
+  if (settings.view === '2d') {
+    scene.fog.near = 60;
+    scene.fog.far = 220;
+  } else {
+    scene.fog.near = 30;
+    scene.fog.far = 140;
   }
 }
 
-/* -------------------- Starfield -------------------- */
-const starGroup = new THREE.Group();
-scene.add(starGroup);
-let starPoints = null;
+/* -------------------- World / Ground -------------------- */
+const worldGroup = new THREE.Group();
+scene.add(worldGroup);
 
-function initStars() {
-  if (starPoints) {
-    starGroup.remove(starPoints);
-    starPoints.geometry.dispose();
-    starPoints.material.dispose();
-    starPoints = null;
-  }
-  const count = settings.quality === 'high' ? 600 : 260;
-  const positions = new Float32Array(count * 3);
-  const colors = new Float32Array(count * 3);
-  const color = new THREE.Color();
-  for (let i = 0; i < count; i++) {
-    // Place stars around the tunnel (outside the tube) and also far ahead
-    const angle = Math.random() * Math.PI * 2;
-    const radius = TUNNEL_RADIUS + 2 + Math.random() * 30;
-    positions[i * 3] = Math.cos(angle) * radius;
-    positions[i * 3 + 1] = Math.sin(angle) * radius;
-    positions[i * 3 + 2] = camera.position.z - Math.random() * 220;
-    const tint = 0.6 + Math.random() * 0.4;
-    color.setRGB(tint * 0.7, tint * 0.9, tint);
-    colors[i * 3] = color.r;
-    colors[i * 3 + 1] = color.g;
-    colors[i * 3 + 2] = color.b;
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  const mat = new THREE.PointsMaterial({
-    size: settings.quality === 'high' ? 0.12 : 0.16,
-    vertexColors: true,
-    transparent: true,
-    opacity: 0.75,
-    sizeAttenuation: true,
-    fog: false,
-  });
-  starPoints = new THREE.Points(geo, mat);
-  starPoints.frustumCulled = false;
-  starGroup.add(starPoints);
-}
-
-function updateStars(cameraZ) {
-  if (!starPoints) return;
-  const pos = starPoints.geometry.attributes.position;
-  const count = pos.count;
-  for (let i = 0; i < count; i++) {
-    let z = pos.getZ(i);
-    // If star is behind camera, recycle it far ahead
-    if (z > cameraZ + 20) {
-      z = cameraZ - 180 - Math.random() * 40;
-      const angle = Math.random() * Math.PI * 2;
-      const radius = TUNNEL_RADIUS + 2 + Math.random() * 30;
-      pos.setX(i, Math.cos(angle) * radius);
-      pos.setY(i, Math.sin(angle) * radius);
-    }
-    // If star is too far ahead (shouldn't happen often), nudge
-    if (z < cameraZ - 240) {
-      z = cameraZ - 20 - Math.random() * 40;
-    }
-    pos.setZ(i, z);
-  }
-  pos.needsUpdate = true;
-}
-
-/* -------------------- Player reticle -------------------- */
-const reticleGroup = new THREE.Group();
-camera.add(reticleGroup);
-scene.add(camera);
-
-function buildReticle() {
-  // Outer ring
-  const ringGeo = new THREE.RingGeometry(0.22, 0.245, 32);
-  const ringMat = new THREE.MeshBasicMaterial({ color: 0x00f5ff, transparent: true, opacity: 0.55, side: THREE.DoubleSide });
-  const ring = new THREE.Mesh(ringGeo, ringMat);
-  reticleGroup.add(ring);
-
-  // Inner dot
-  const dotGeo = new THREE.CircleGeometry(0.025, 16);
-  const dotMat = new THREE.MeshBasicMaterial({ color: 0xeaffff, transparent: true, opacity: 0.9, side: THREE.DoubleSide });
-  const dot = new THREE.Mesh(dotGeo, dotMat);
-  dot.position.z = 0.01;
-  reticleGroup.add(dot);
-
-  // Ticks
-  const tickGeo = new THREE.PlaneGeometry(0.06, 0.012);
-  const tickMat = new THREE.MeshBasicMaterial({ color: 0x00f5ff, transparent: true, opacity: 0.65, side: THREE.DoubleSide });
-  const offsets = [
-    { x: 0.34, y: 0, r: 0 },
-    { x: -0.34, y: 0, r: 0 },
-    { x: 0, y: 0.34, r: Math.PI / 2 },
-    { x: 0, y: -0.34, r: Math.PI / 2 },
-  ];
-  for (const o of offsets) {
-    const t = new THREE.Mesh(tickGeo, tickMat.clone());
-    t.position.set(o.x, o.y, 0);
-    t.rotation.z = o.r;
-    reticleGroup.add(t);
-  }
-
-  // Outer diamond corners (subtle)
-  const cornerMat = new THREE.MeshBasicMaterial({ color: 0x00f5ff, transparent: true, opacity: 0.18, side: THREE.DoubleSide });
-  const cornerGeo = new THREE.PlaneGeometry(0.12, 0.012);
-  const corners = [
-    { x: 0.55, y: 0.55, r: Math.PI / 4 },
-    { x: -0.55, y: 0.55, r: -Math.PI / 4 },
-    { x: 0.55, y: -0.55, r: -Math.PI / 4 },
-    { x: -0.55, y: -0.55, r: Math.PI / 4 },
-  ];
-  for (const c of corners) {
-    const m = new THREE.Mesh(cornerGeo, cornerMat.clone());
-    m.position.set(c.x, c.y, 0);
-    m.rotation.z = c.r;
-    reticleGroup.add(m);
-  }
-
-  reticleGroup.visible = false;
-}
-
-buildReticle();
-
-function updateReticle() {
-  // Reticle is a child of the camera: stays fixed on screen like a cockpit HUD
-  reticleGroup.position.set(0, 0, -5);
-  // Slight roll with player movement
-  reticleGroup.rotation.z = -state.vx * 0.012;
-  // Pulse
-  const s = 1 + 0.03 * Math.sin(state.time * 2.5);
-  reticleGroup.scale.set(s, s, s);
-  // Color shift by sector
-  const c = new THREE.Color(getSector().color);
-  reticleGroup.children.forEach((ch) => {
-    if (ch.material && ch.material.color) {
-      ch.material.color.lerp(c, 0.05);
-    }
-  });
-}
-
-/* -------------------- Hazards & Orbs -------------------- */
-const hazardGroup = new THREE.Group();
-scene.add(hazardGroup);
-
+const groundGroup = new THREE.Group();
+const bgGroup = new THREE.Group();
+const obstacleGroup = new THREE.Group();
 const orbGroup = new THREE.Group();
+scene.add(groundGroup);
+scene.add(bgGroup);
+scene.add(obstacleGroup);
 scene.add(orbGroup);
 
-const hazards = [];
-const orbs = [];
+const groundSegments = [];
+const bgBuildings = [];
 
-function clearHazards() {
-  for (const h of hazards) {
-    hazardGroup.remove(h.group);
-    disposeGroup(h.group);
-  }
-  hazards.length = 0;
-}
-function clearOrbs() {
-  for (const o of orbs) {
-    orbGroup.remove(o.mesh);
-    disposeGroup(o.mesh);
-  }
-  orbs.length = 0;
+function makeBox(w, h, d, color, opacity = 1) {
+  const geo = new THREE.BoxGeometry(w, h, d);
+  const mat = new THREE.MeshLambertMaterial({ color, transparent: opacity < 1, opacity });
+  return new THREE.Mesh(geo, mat);
 }
 
-function disposeGroup(obj) {
+function makeWireBox(w, h, d, color, opacity = 0.7) {
+  const geo = new THREE.BoxGeometry(w, h, d);
+  const edges = new THREE.EdgesGeometry(geo);
+  const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity });
+  const line = new THREE.LineSegments(edges, mat);
+  line.userData._boxGeo = geo;
+  return line;
+}
+
+function clearGroup(group) {
+  const children = [...group.children];
+  for (const c of children) {
+    group.remove(c);
+    disposeObject(c);
+  }
+}
+
+function disposeObject(obj) {
   obj.traverse((child) => {
     if (child.geometry) child.geometry.dispose();
     if (child.userData && child.userData._boxGeo) {
@@ -562,588 +315,693 @@ function disposeGroup(obj) {
   });
 }
 
-function makeGlowBox(w, h, d, color, opacity = 0.18) {
-  // Solid glowing box
-  const geo = new THREE.BoxGeometry(w, h, d);
-  const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity });
-  const mesh = new THREE.Mesh(geo, mat);
-  return mesh;
+function spawnGroundSegment(x) {
+  const w = 12;
+  const h = 1.2;
+  const d = 8;
+  const g = new THREE.Group();
+  g.position.set(x, -h / 2, 0);
+
+  const base = makeBox(w, h, d, 0x141a2a, 1);
+  g.add(base);
+
+  // Top surface glow strip
+  const top = makeBox(w, 0.06, d, 0x1f2a44, 1);
+  top.position.y = h / 2;
+  g.add(top);
+
+  // Neon edge line on top
+  const edgeGeo = new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(-w/2, h/2 + 0.04, d/2 - 0.2),
+    new THREE.Vector3(w/2, h/2 + 0.04, d/2 - 0.2),
+  ]);
+  const edgeMat = new THREE.LineBasicMaterial({ color: 0x00f5ff, transparent: true, opacity: 0.55 });
+  g.add(new THREE.Line(edgeGeo, edgeMat));
+
+  const edgeGeo2 = new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(-w/2, h/2 + 0.04, -d/2 + 0.2),
+    new THREE.Vector3(w/2, h/2 + 0.04, -d/2 + 0.2),
+  ]);
+  const edgeMat2 = new THREE.LineBasicMaterial({ color: 0x00f5ff, transparent: true, opacity: 0.25 });
+  g.add(new THREE.Line(edgeGeo2, edgeMat2));
+
+  // Some surface markings
+  if (Math.random() < 0.6) {
+    const mark = makeBox(rand(0.8, 2.5), 0.07, 0.18, 0x00f5ff, 0.25);
+    mark.position.set(rand(-4, 4), h/2 + 0.01, rand(-2.5, 2.5));
+    g.add(mark);
+  }
+
+  groundGroup.add(g);
+  groundSegments.push({ mesh: g, x, w });
 }
 
-function makeWireBox(w, h, d, color, opacity = 0.7) {
-  const geo = new THREE.BoxGeometry(w, h, d);
-  const edges = new THREE.EdgesGeometry(geo);
-  const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity });
-  const line = new THREE.LineSegments(edges, mat);
-  line.userData._boxGeo = geo; // keep ref for disposal
-  return line;
+function spawnBuilding(x) {
+  const w = rand(2, 5);
+  const h = rand(4, 14);
+  const d = rand(2, 5);
+  const z = rand(-10, -5);
+  const g = new THREE.Group();
+  g.position.set(x, h / 2 - 0.6, z);
+
+  const color = pick([0x141a2e, 0x1a1630, 0x111f2a, 0x1e1530]);
+  const body = makeBox(w, h, d, color, 0.95);
+  g.add(body);
+
+  const wire = makeWireBox(w, h, d, 0x00f5ff, 0.12);
+  g.add(wire);
+
+  // Window lights
+  const rows = Math.floor(h / 1.2);
+  const cols = Math.max(1, Math.floor(w / 0.9));
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      if (Math.random() < 0.35) continue;
+      const win = makeBox(0.25, 0.35, 0.05, pick([0x00f5ff, 0xffb84a, 0xff6fb1, 0x8df7ff]), rand(0.15, 0.5));
+      win.position.set(
+        -w/2 + 0.5 + c * ((w - 1) / Math.max(1, cols - 1 || 1)),
+        -h/2 + 1 + r * 1.1,
+        d/2 + 0.03
+      );
+      g.add(win);
+    }
+  }
+
+  bgGroup.add(g);
+  bgBuildings.push({ mesh: g, x, w });
 }
 
-function makeLaserPlane(w, h, color, opacity = 0.12) {
-  const geo = new THREE.PlaneGeometry(w, h);
-  const mat = new THREE.MeshBasicMaterial({
-    color,
-    transparent: true,
-    opacity,
-    side: THREE.DoubleSide,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
+function initWorld() {
+  clearGroup(groundGroup);
+  clearGroup(bgGroup);
+  clearGroup(obstacleGroup);
+  clearGroup(orbGroup);
+  groundSegments.length = 0;
+  bgBuildings.length = 0;
+  obstacles.length = 0;
+  orbs.length = 0;
+
+  // Ground
+  for (let i = -2; i < 20; i++) {
+    spawnGroundSegment(i * 12);
+  }
+  // Background buildings
+  for (let i = -2; i < 25; i++) {
+    spawnBuilding(i * 6 + rand(-1, 1));
+  }
+}
+
+function updateWorld(playerX) {
+  // Recycle ground segments
+  for (const seg of groundSegments) {
+    if (seg.x < playerX - 30) {
+      const maxX = Math.max(...groundSegments.map(s => s.x));
+      seg.x = maxX + seg.w;
+      seg.mesh.position.x = seg.x;
+    }
+  }
+
+  // Recycle buildings
+  for (const b of bgBuildings) {
+    if (b.x < playerX - 40) {
+      const maxX = Math.max(...bgBuildings.map(s => s.x));
+      b.x = maxX + rand(4, 9);
+      b.mesh.position.x = b.x;
+    }
+  }
+}
+
+/* -------------------- Player Character -------------------- */
+const playerGroup = new THREE.Group();
+scene.add(playerGroup);
+
+const playerParts = {};
+
+function buildPlayer() {
+  // Clear if rebuilt
+  while (playerGroup.children.length) {
+    const c = playerGroup.children[0];
+    playerGroup.remove(c);
+    disposeObject(c);
+  }
+
+  const accent = 0x00f5ff;
+  const bodyColor = 0x2a3148;
+  const dark = 0x1a2033;
+  const limbColor = 0x242b40;
+
+  // Torso
+  const torso = makeBox(0.7, 0.8, 0.45, bodyColor, 1);
+  torso.position.set(0, 1.35, 0);
+  playerGroup.add(torso);
+  playerParts.torso = torso;
+
+  const torsoStripe = makeBox(0.72, 0.1, 0.47, accent, 0.9);
+  torsoStripe.position.set(0, 1.35, 0);
+  playerGroup.add(torsoStripe);
+  playerParts.torsoStripe = torsoStripe;
+
+  // Chest light
+  const chest = makeBox(0.18, 0.18, 0.06, accent, 0.95);
+  chest.position.set(0, 1.45, 0.22);
+  playerGroup.add(chest);
+  playerParts.chest = chest;
+
+  // Head
+  const head = makeBox(0.55, 0.5, 0.5, bodyColor, 1);
+  head.position.set(0, 2.0, 0);
+  playerGroup.add(head);
+  playerParts.head = head;
+
+  // Visor
+  const visor = makeBox(0.45, 0.16, 0.08, 0x00f5ff, 0.95);
+  visor.position.set(0, 2.03, 0.23);
+  playerGroup.add(visor);
+  playerParts.visor = visor;
+
+  // Visor glow
+  const visorGlow = makeBox(0.5, 0.22, 0.04, 0x00f5ff, 0.25);
+  visorGlow.position.set(0, 2.03, 0.25);
+  playerGroup.add(visorGlow);
+  playerParts.visorGlow = visorGlow;
+
+  // Backpack / jet pack detail
+  const pack = makeBox(0.35, 0.45, 0.18, dark, 1);
+  pack.position.set(0, 1.35, -0.28);
+  playerGroup.add(pack);
+  playerParts.pack = pack;
+
+  // Arms
+  const armGeo = new THREE.BoxGeometry(0.2, 0.7, 0.22);
+  const armMat = new THREE.MeshLambertMaterial({ color: limbColor });
+
+  const leftArm = new THREE.Mesh(armGeo, armMat);
+  leftArm.position.set(-0.5, 1.25, 0);
+  playerGroup.add(leftArm);
+  playerParts.leftArm = leftArm;
+
+  const rightArm = new THREE.Mesh(armGeo, armMat.clone());
+  rightArm.position.set(0.5, 1.25, 0);
+  playerGroup.add(rightArm);
+  playerParts.rightArm = rightArm;
+
+  // Hands/forearm accents
+  const lHand = makeBox(0.22, 0.12, 0.24, accent, 0.7);
+  lHand.position.set(-0.5, 0.92, 0);
+  playerGroup.add(lHand);
+  playerParts.lHand = lHand;
+
+  const rHand = makeBox(0.22, 0.12, 0.24, accent, 0.7);
+  rHand.position.set(0.5, 0.92, 0);
+  playerGroup.add(rHand);
+  playerParts.rHand = rHand;
+
+  // Legs
+  const legGeo = new THREE.BoxGeometry(0.24, 0.75, 0.26);
+  const legMat = new THREE.MeshLambertMaterial({ color: limbColor });
+
+  const leftLeg = new THREE.Mesh(legGeo, legMat);
+  leftLeg.position.set(-0.18, 0.55, 0);
+  playerGroup.add(leftLeg);
+  playerParts.leftLeg = leftLeg;
+
+  const rightLeg = new THREE.Mesh(legGeo, legMat.clone());
+  rightLeg.position.set(0.18, 0.55, 0);
+  playerGroup.add(rightLeg);
+  playerParts.rightLeg = rightLeg;
+
+  // Feet
+  const lFoot = makeBox(0.26, 0.16, 0.42, dark, 1);
+  lFoot.position.set(-0.18, 0.12, 0.06);
+  playerGroup.add(lFoot);
+  playerParts.lFoot = lFoot;
+
+  const rFoot = makeBox(0.26, 0.16, 0.42, dark, 1);
+  rFoot.position.set(0.18, 0.12, 0.06);
+  playerGroup.add(rFoot);
+  playerParts.rFoot = rFoot;
+
+  // Foot glow strips
+  const lGlow = makeBox(0.28, 0.04, 0.2, accent, 0.8);
+  lGlow.position.set(-0.18, 0.05, 0.18);
+  playerGroup.add(lGlow);
+  playerParts.lGlow = lGlow;
+
+  const rGlow = makeBox(0.28, 0.04, 0.2, accent, 0.8);
+  rGlow.position.set(0.18, 0.05, 0.18);
+  playerGroup.add(rGlow);
+  playerParts.rGlow = rGlow;
+}
+
+buildPlayer();
+
+function resetPlayerPose() {
+  const p = playerParts;
+  for (const k of Object.keys(p)) {
+    const obj = p[k];
+    if (obj.rotation) obj.rotation.set(0, 0, 0);
+  }
+  p.leftArm.position.set(-0.5, 1.25, 0);
+  p.rightArm.position.set(0.5, 1.25, 0);
+  p.lHand.position.set(-0.5, 0.92, 0);
+  p.rHand.position.set(0.5, 0.92, 0);
+  p.leftLeg.position.set(-0.18, 0.55, 0);
+  p.rightLeg.position.set(0.18, 0.55, 0);
+  p.lFoot.position.set(-0.18, 0.12, 0.06);
+  p.rFoot.position.set(0.18, 0.12, 0.06);
+  p.lGlow.position.set(-0.18, 0.05, 0.18);
+  p.rGlow.position.set(0.18, 0.05, 0.18);
+  p.torso.position.set(0, 1.35, 0);
+  p.torsoStripe.position.set(0, 1.35, 0);
+  p.chest.position.set(0, 1.45, 0.22);
+  p.head.position.set(0, 2.0, 0);
+  p.visor.position.set(0, 2.03, 0.23);
+  p.visorGlow.position.set(0, 2.03, 0.25);
+  p.pack.position.set(0, 1.35, -0.28);
+  playerGroup.rotation.set(0, 0, 0);
+  playerGroup.position.y = 0;
+}
+
+function animatePlayer(dt, runPhase) {
+  resetPlayerPose();
+
+  const p = playerParts;
+  const running = state.onGround && !state.sliding;
+  const airborne = !state.onGround;
+  const sliding = state.sliding;
+  const dashing = state.dashing;
+
+  if (running) {
+    const swing = Math.sin(runPhase) * 0.85;
+    const swing2 = Math.sin(runPhase + Math.PI) * 0.85;
+    // Legs
+    p.leftLeg.rotation.x = swing;
+    p.rightLeg.rotation.x = swing2;
+    p.lFoot.rotation.x = swing * 0.4;
+    p.rFoot.rotation.x = swing2 * 0.4;
+    p.lFoot.position.z = 0.06 + Math.sin(runPhase) * 0.18;
+    p.rFoot.position.z = 0.06 + Math.sin(runPhase + Math.PI) * 0.18;
+    p.lFoot.position.y = 0.12 + Math.max(0, Math.sin(runPhase + Math.PI)) * 0.1;
+    p.rFoot.position.y = 0.12 + Math.max(0, Math.sin(runPhase)) * 0.1;
+    p.lGlow.position.z = p.lFoot.position.z + 0.12;
+    p.rGlow.position.z = p.rFoot.position.z + 0.12;
+    p.lGlow.position.y = p.lFoot.position.y - 0.07;
+    p.rGlow.position.y = p.rFoot.position.y - 0.07;
+    // Arms (opposite to legs)
+    p.leftArm.rotation.x = swing2 * 0.7;
+    p.rightArm.rotation.x = swing * 0.7;
+    p.lHand.position.y = 0.92 - Math.sin(swing2) * 0.08;
+    p.rHand.position.y = 0.92 - Math.sin(swing) * 0.08;
+    p.lHand.position.z = Math.sin(swing2) * 0.2;
+    p.rHand.position.z = Math.sin(swing) * 0.2;
+    // Body bob
+    const bob = Math.abs(Math.sin(runPhase)) * 0.06;
+    p.torso.position.y += bob;
+    p.torsoStripe.position.y += bob;
+    p.chest.position.y += bob;
+    p.head.position.y += bob;
+    p.visor.position.y += bob;
+    p.visorGlow.position.y += bob;
+    p.pack.position.y += bob;
+  }
+
+  if (airborne) {
+    // Jump pose: legs tucked slightly, arms up
+    p.leftLeg.rotation.x = -0.4;
+    p.rightLeg.rotation.x = 0.35;
+    p.leftArm.rotation.x = -1.2;
+    p.rightArm.rotation.x = -1.2;
+    p.leftArm.rotation.z = -0.2;
+    p.rightArm.rotation.z = 0.2;
+    p.lHand.position.y = 1.45;
+    p.rHand.position.y = 1.45;
+    p.lHand.position.z = -0.15;
+    p.rHand.position.z = -0.15;
+    p.lFoot.position.y = 0.2;
+    p.rFoot.position.y = 0.05;
+    p.lGlow.position.y = 0.13;
+    p.rGlow.position.y = -0.02;
+    if (dashing) {
+      // Dash pose: lean forward
+      p.torso.rotation.x = 0.35;
+      p.head.position.y -= 0.1;
+      p.head.position.z += 0.1;
+      p.visor.position.z += 0.1;
+      p.visorGlow.position.z += 0.1;
+      p.leftArm.rotation.x = -0.6;
+      p.rightArm.rotation.x = -0.6;
+    }
+  }
+
+  if (sliding) {
+    // Slide pose: crouch low
+    p.torso.rotation.x = -0.25;
+    p.head.position.y -= 0.05;
+    p.head.position.z += 0.15;
+    p.visor.position.z += 0.15;
+    p.visorGlow.position.z += 0.15;
+    p.leftLeg.rotation.x = -1.25;
+    p.rightLeg.rotation.x = -1.35;
+    p.leftLeg.position.z = 0.25;
+    p.rightLeg.position.z = 0.25;
+    p.leftLeg.position.y = 0.45;
+    p.rightLeg.position.y = 0.45;
+    p.lFoot.position.set(-0.18, 0.25, 0.55);
+    p.rFoot.position.set(0.18, 0.25, 0.55);
+    p.lGlow.position.set(-0.18, 0.18, 0.67);
+    p.rGlow.position.set(0.18, 0.18, 0.67);
+    p.leftArm.rotation.x = 0.4;
+    p.rightArm.rotation.x = 0.4;
+    p.leftArm.rotation.z = 0.3;
+    p.rightArm.rotation.z = -0.3;
+  }
+}
+
+/* -------------------- Obstacles -------------------- */
+const obstacles = [];
+const orbs = [];
+
+function spawnHurdle(x) {
+  const g = new THREE.Group();
+  g.position.set(x, 0, 0);
+
+  // Base block
+  const body = makeBox(0.7, 1.1, 1.6, 0x2a1a2e, 1);
+  body.position.y = 0.55;
+  g.add(body);
+
+  const wire = makeWireBox(0.7, 1.1, 1.6, 0xff2d78, 0.75);
+  wire.position.y = 0.55;
+  g.add(wire);
+
+  // Top warning stripe
+  const stripe = makeBox(0.75, 0.12, 1.65, 0xff2d78, 0.9);
+  stripe.position.y = 1.1;
+  g.add(stripe);
+
+  // Glow
+  const glow = makeBox(0.9, 0.2, 1.8, 0xff2d78, 0.12);
+  glow.position.y = 0.55;
+  g.add(glow);
+
+  obstacleGroup.add(g);
+  obstacles.push({
+    type: 'hurdle',
+    x,
+    mesh: g,
+    passed: false,
+    hit: false,
+    // hitbox
+    hw: 0.35,
+    yMin: 0,
+    yMax: 1.1,
   });
-  return new THREE.Mesh(geo, mat);
 }
 
-function makeLaserFrameBar(w, h, d, color) {
-  const group = new THREE.Group();
-  // Core
-  const core = makeGlowBox(w, h, d, color, 0.22);
-  group.add(core);
-  // Bright edges
-  const wire = makeWireBox(w, h, d, color, 0.9);
-  group.add(wire);
-  // Inner glow line
-  const inner = makeGlowBox(w * 0.96, h * 0.96, d * 1.05, 0xffffff, 0.06);
-  group.add(inner);
-  return group;
-}
+function spawnTallBlock(x) {
+  const g = new THREE.Group();
+  g.position.set(x, 0, 0);
 
-function spawnGate(z, gap, opts = {}) {
-  const color = opts.color || 0xff335f;
-  const accent = opts.accent || 0xff7a90;
-  const thickness = opts.thickness || 0.25;
-  const outer = 5.2;
-  const { cx, cy, hw, hh } = gap;
+  const body = makeBox(0.9, 2.0, 1.8, 0x2a1a2e, 1);
+  body.position.y = 1.0;
+  g.add(body);
 
-  const group = new THREE.Group();
-  group.position.z = z;
+  const wire = makeWireBox(0.9, 2.0, 1.8, 0xff6a3d, 0.75);
+  wire.position.y = 1.0;
+  g.add(wire);
 
-  // Four bars: top, bottom, left, right
-  // Top bar
-  const topH = outer - (cy + hh);
-  if (topH > 0.05) {
-    const bar = makeLaserFrameBar(outer * 2, topH, thickness, color);
-    bar.position.set(0, cy + hh + topH / 2, 0);
-    group.add(bar);
-  }
-  // Bottom bar
-  const botH = (cy - hh) - (-outer);
-  if (botH > 0.05) {
-    const bar = makeLaserFrameBar(outer * 2, botH, thickness, color);
-    bar.position.set(0, -outer + botH / 2, 0);
-    group.add(bar);
-  }
-  // Left bar
-  const leftW = (cx - hw) - (-outer);
-  if (leftW > 0.05) {
-    const bar = makeLaserFrameBar(leftW, hh * 2, thickness, color);
-    bar.position.set(-outer + leftW / 2, cy, 0);
-    group.add(bar);
-  }
-  // Right bar
-  const rightW = outer - (cx + hw);
-  if (rightW > 0.05) {
-    const bar = makeLaserFrameBar(rightW, hh * 2, thickness, color);
-    bar.position.set(cx + hw + rightW / 2, cy, 0);
-    group.add(bar);
-  }
+  const stripe = makeBox(0.95, 0.12, 1.85, 0xff8a4a, 0.9);
+  stripe.position.y = 2.0;
+  g.add(stripe);
 
-  // Gap border glow (the safe window outline)
-  const borderPts = [
-    new THREE.Vector3(cx - hw, cy - hh, 0),
-    new THREE.Vector3(cx + hw, cy - hh, 0),
-    new THREE.Vector3(cx + hw, cy + hh, 0),
-    new THREE.Vector3(cx - hw, cy + hh, 0),
-    new THREE.Vector3(cx - hw, cy - hh, 0),
-  ];
-  const borderGeo = new THREE.BufferGeometry().setFromPoints(borderPts);
-  const borderMat = new THREE.LineBasicMaterial({ color: 0x00f5ff, transparent: true, opacity: 0.9 });
-  const border = new THREE.Line(borderGeo, borderMat);
-  group.add(border);
+  const glow = makeBox(1.1, 0.3, 2.0, 0xff6a3d, 0.1);
+  glow.position.y = 1.0;
+  g.add(glow);
 
-  // Soft glow plane in the gap
-  const glow = makeLaserPlane(hw * 2, hh * 2, 0x00f5ff, 0.04);
-  glow.position.set(cx, cy, 0);
-  group.add(glow);
-
-  // Corner accents on the gap
-  const cornerSize = Math.min(hw, hh) * 0.35;
-  const corners = [
-    [cx - hw, cy - hh, 0, 0],
-    [cx + hw, cy - hh, 0, Math.PI / 2],
-    [cx + hw, cy + hh, 0, Math.PI],
-    [cx - hw, cy + hh, 0, -Math.PI / 2],
-  ];
-  for (const [x, y, z0, rot] of corners) {
-    const cGeo = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(0, cornerSize, 0),
-      new THREE.Vector3(0, 0, 0),
-      new THREE.Vector3(cornerSize, 0, 0),
-    ]);
-    const cMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7 });
-    const c = new THREE.Line(cGeo, cMat);
-    c.position.set(x, y, 0.02);
-    c.rotation.z = rot;
-    group.add(c);
-  }
-
-  // Hazard label: thin horizontal scan lines on the bars for texture
-  for (let i = 0; i < 6; i++) {
-    const y = -4.5 + i * 1.8;
-    if (y > cy - hh - 0.2 && y < cy + hh + 0.2) continue;
-    const lineGeo = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(-5.2, y, thickness / 2 + 0.01),
-      new THREE.Vector3(5.2, y, thickness / 2 + 0.01),
-    ]);
-    const lineMat = new THREE.LineBasicMaterial({ color: accent, transparent: true, opacity: 0.18 });
-    group.add(new THREE.Line(lineGeo, lineMat));
-  }
-
-  hazardGroup.add(group);
-
-  const hazard = {
-    type: 'gate',
-    z,
-    group,
-    gap: { ...gap },
-    color,
+  obstacleGroup.add(g);
+  obstacles.push({
+    type: 'tall',
+    x,
+    mesh: g,
     passed: false,
     hit: false,
-    // for moving gates
-    move: opts.move || null,
-    baseGap: { ...gap },
-  };
-  hazards.push(hazard);
-  return hazard;
+    hw: 0.45,
+    yMin: 0,
+    yMax: 2.0,
+  });
 }
 
-function spawnSpinner(z, opts = {}) {
-  const arms = opts.arms || 2; // 2 or 4 blades (1 or 2 bars crossing)
-  const barLen = opts.barLen || 10.5; // total length (covers tunnel)
-  const barW = opts.barW || 0.55;
-  const barD = opts.barD || 0.28;
-  const speed = opts.speed || 1.2;
-  const angle0 = opts.angle0 || 0;
-  const color = opts.color || 0xff2d78;
-  const hubR = opts.hubR || 0.55;
+function spawnLowBar(x) {
+  const g = new THREE.Group();
+  g.position.set(x, 0, 0);
 
-  const group = new THREE.Group();
-  group.position.z = z;
+  // Posts
+  const postL = makeBox(0.18, 2.8, 0.18, 0x2a2f45, 1);
+  postL.position.set(-0.7, 1.4, 0);
+  g.add(postL);
+  const postR = makeBox(0.18, 2.8, 0.18, 0x2a2f45, 1);
+  postR.position.set(0.7, 1.4, 0);
+  g.add(postR);
 
-  // Hub
-  const hubGeo = new THREE.CylinderGeometry(hubR, hubR, barD + 0.1, 16);
-  const hubMat = new THREE.MeshBasicMaterial({ color: 0xff7aa0, transparent: true, opacity: 0.5 });
-  const hub = new THREE.Mesh(hubGeo, hubMat);
-  hub.rotation.x = Math.PI / 2;
-  group.add(hub);
+  // The bar (the thing you must slide under)
+  const bar = makeBox(1.7, 0.55, 1.8, 0x3a1a3a, 1);
+  bar.position.y = 1.75;
+  g.add(bar);
 
-  const hubRingGeo = new THREE.TorusGeometry(hubR + 0.08, 0.05, 8, 24);
-  const hubRingMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8 });
-  const hubRing = new THREE.Mesh(hubRingGeo, hubRingMat);
-  group.add(hubRing);
+  const barWire = makeWireBox(1.7, 0.55, 1.8, 0xc86bff, 0.8);
+  barWire.position.y = 1.75;
+  g.add(barWire);
 
-  const armCount = arms; // number of full bars crossing center
-  for (let i = 0; i < armCount; i++) {
-    const a = (i / armCount) * Math.PI;
-    const armGroup = new THREE.Group();
-    armGroup.rotation.z = a;
+  // Warning glow on bar
+  const glow = makeBox(1.9, 0.7, 2.0, 0xc86bff, 0.12);
+  glow.position.y = 1.75;
+  g.add(glow);
 
-    // The bar
-    const bar = makeLaserFrameBar(barLen, barW, barD, color);
-    armGroup.add(bar);
+  // Bottom edge stripe (shows the clearance)
+  const stripe = makeBox(1.75, 0.06, 1.85, 0xd89aff, 0.9);
+  stripe.position.y = 1.47;
+  g.add(stripe);
 
-    // Glowing tip accents
-    for (const sign of [-1, 1]) {
-      const tipGeo = new THREE.BoxGeometry(0.25, barW * 1.15, barD * 1.2);
-      const tipMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.35 });
-      const tip = new THREE.Mesh(tipGeo, tipMat);
-      tip.position.set(sign * barLen * 0.48, 0, 0);
-      armGroup.add(tip);
-    }
-
-    group.add(armGroup);
-  }
-
-  // Outer ring indicator
-  const outerRingGeo = new THREE.TorusGeometry(TUNNEL_RADIUS - 0.2, 0.04, 8, 48);
-  const outerRingMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.15 });
-  const outerRing = new THREE.Mesh(outerRingGeo, outerRingMat);
-  group.add(outerRing);
-
-  hazardGroup.add(group);
-
-  const hazard = {
-    type: 'spinner',
-    z,
-    group,
-    arms: armCount,
-    barLen,
-    barW,
-    barD,
-    speed,
-    angle: angle0,
-    hubR,
-    color,
+  obstacleGroup.add(g);
+  obstacles.push({
+    type: 'lowBar',
+    x,
+    mesh: g,
     passed: false,
     hit: false,
-  };
-  hazards.push(hazard);
-  return hazard;
+    hw: 0.5,
+    yMin: 1.45,  // bar bottom
+    yMax: 2.2,    // bar top
+  });
 }
 
-/* -------------------- Collision -------------------- */
-const PLAYER_RADIUS = 0.28;
+function spawnOrb(x, y) {
+  const g = new THREE.Group();
+  g.position.set(x, y, 0);
 
-function pointInRect(px, py, cx, cy, hw, hh) {
-  return Math.abs(px - cx) <= hw && Math.abs(py - cy) <= hh;
+  const core = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.28, 0),
+    new THREE.MeshBasicMaterial({ color: 0x9fffff, transparent: true, opacity: 0.95 })
+  );
+  g.add(core);
+
+  const shell = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.45, 0),
+    new THREE.MeshBasicMaterial({ color: 0x00f5ff, transparent: true, opacity: 0.18, wireframe: true })
+  );
+  g.add(shell);
+
+  const glow = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.6, 1.6),
+    new THREE.MeshBasicMaterial({ color: 0x00f5ff, transparent: true, opacity: 0.08, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })
+  );
+  g.add(glow);
+
+  orbGroup.add(g);
+  orbs.push({
+    x, y,
+    mesh: g,
+    collected: false,
+    bobPhase: Math.random() * Math.PI * 2,
+  });
 }
 
-function gateCollision(hazard, px, py) {
-  // Safe if inside gap (with a small forgiveness margin)
-  const g = hazard.gap;
-  const margin = 0.2;
-  const safe = pointInRect(px, py, g.cx, g.cy, g.hw - margin, g.hh - margin);
-  return !safe;
+function clearObstacles() {
+  for (const o of obstacles) { obstacleGroup.remove(o.mesh); disposeObject(o.mesh); }
+  obstacles.length = 0;
 }
-
-function spinnerCollision(hazard, px, py) {
-  // Rotate point into spinner local space
-  const a = -hazard.angle;
-  const cos = Math.cos(a);
-  const sin = Math.sin(a);
-  const lx = px * cos - py * sin;
-  const ly = px * sin + py * cos;
-
-  const hw = hazard.barLen / 2;
-  const hh = hazard.barW / 2 + PLAYER_RADIUS;
-
-  // Check each arm
-  for (let i = 0; i < hazard.arms; i++) {
-    if (i === 0) {
-      // Bar along X axis
-      if (Math.abs(lx) < hw && Math.abs(ly) < hh) return true;
-    } else {
-      // Bar along Y axis (rotated 90 degrees)
-      if (Math.abs(ly) < hw && Math.abs(lx) < hh) return true;
-    }
-  }
-  // Hub collision (small center)
-  const distCenter = Math.sqrt(lx * lx + ly * ly);
-  if (distCenter < hazard.hubR * 0.45) {
-    // Very center - treat as hit only if actually touching a bar (already handled)
-    // But to be safe, allow the very center to be passable (it's a small gap between bars visually)
-  }
-  return false;
-}
-
-function isNearMissGate(hazard, px, py) {
-  const g = hazard.gap;
-  const margin = PLAYER_RADIUS;
-  const innerHw = g.hw - margin;
-  const innerHh = g.hh - margin;
-  const outerHw = innerHw + 0.55;
-  const outerHh = innerHh + 0.55;
-  const insideOuter = pointInRect(px, py, g.cx, g.cy, outerHw, outerHh);
-  const insideInner = pointInRect(px, py, g.cx, g.cy, innerHw, innerHh);
-  return insideOuter && !insideInner;
+function clearOrbs() {
+  for (const o of orbs) { orbGroup.remove(o.mesh); disposeObject(o.mesh); }
+  orbs.length = 0;
 }
 
 /* -------------------- Spawning -------------------- */
 function resetSpawning() {
-  state.spawnZ = camera.position.z - 60; // first hazard a bit ahead
-  state.orbSpawnZ = camera.position.z - 30;
+  state.spawnX = state.px + 25;
 }
 
 function getDifficulty() {
   const d = state.distance;
-  if (d < 200) return 0;
-  if (d < 500) return 1;
-  if (d < 900) return 2;
-  if (d < 1500) return 3;
+  if (d < 80) return 0;
+  if (d < 200) return 1;
+  if (d < 400) return 2;
+  if (d < 700) return 3;
   return 4;
 }
 
-function spawnNextHazard() {
-  const z = state.spawnZ;
+function spawnNextObstacle() {
+  const x = state.spawnX;
   const diff = getDifficulty();
-  const d = state.distance;
 
-  // Decide type
+  let typeRoll = Math.random();
   let type;
-  const roll = Math.random();
   if (diff === 0) {
-    type = 'gate';
+    type = 'hurdle';
   } else if (diff === 1) {
-    type = roll < 0.65 ? 'gate' : 'spinner';
+    type = typeRoll < 0.6 ? 'hurdle' : 'lowBar';
   } else if (diff === 2) {
-    type = roll < 0.45 ? 'gate' : (roll < 0.8 ? 'spinner' : 'gate_move');
-  } else if (diff === 3) {
-    type = roll < 0.35 ? 'gate' : (roll < 0.65 ? 'spinner' : (roll < 0.85 ? 'gate_move' : 'double'));
+    type = typeRoll < 0.4 ? 'hurdle' : (typeRoll < 0.75 ? 'lowBar' : 'tall');
   } else {
-    type = roll < 0.25 ? 'gate' : (roll < 0.55 ? 'spinner' : (roll < 0.75 ? 'gate_move' : 'double'));
+    type = typeRoll < 0.3 ? 'hurdle' : (typeRoll < 0.6 ? 'lowBar' : (typeRoll < 0.85 ? 'tall' : 'combo'));
   }
 
-  // Force the very first hazard to be an easy gate
-  if (d < 30) type = 'gate';
-
-  const sector = getSector();
-  const dangerColor = 0xff335f;
-  const accentColor = 0xff7a90;
-
-  if (type === 'gate') {
-    const isFirst = hazards.length === 0 && d < 30;
-    const gapW = isFirst ? 2.1 : (diff === 0 ? rand(1.6, 2.0) : diff === 1 ? rand(1.25, 1.7) : diff === 2 ? rand(1.05, 1.45) : rand(0.95, 1.3));
-    const gapH = isFirst ? 1.9 : (diff === 0 ? rand(1.5, 1.9) : diff === 1 ? rand(1.2, 1.6) : diff === 2 ? rand(1.0, 1.35) : rand(0.9, 1.2));
-    const cx = isFirst ? 0 : rand(-1.6, 1.6);
-    const cy = isFirst ? 0 : rand(-1.2, 1.2);
-    spawnGate(z, { cx, cy, hw: gapW, hh: gapH }, { color: dangerColor, accent: accentColor });
-  }
-  else if (type === 'gate_move') {
-    const gapW = diff <= 2 ? rand(1.2, 1.55) : rand(1.0, 1.35);
-    const gapH = diff <= 2 ? rand(1.1, 1.45) : rand(0.95, 1.25);
-    const cx = rand(-0.8, 0.8);
-    const cy = rand(-0.6, 0.6);
-    const axis = Math.random() < 0.5 ? 'x' : 'y';
-    const amp = axis === 'x' ? rand(0.6, 1.2) : rand(0.5, 1.0);
-    const speed = rand(0.6, 1.1) + diff * 0.1;
-    spawnGate(z, { cx, cy, hw: gapW, hh: gapH }, {
-      color: 0xff6633,
-      accent: 0xffaa77,
-      move: { axis, amp, speed, phase: Math.random() * Math.PI * 2 },
-    });
-  }
-  else if (type === 'spinner') {
-    const arms = (diff >= 3 && Math.random() < 0.35) ? 2 : (Math.random() < 0.5 ? 1 : 2);
-    const speed = (rand(0.7, 1.3) + diff * 0.15) * (Math.random() < 0.5 ? -1 : 1);
-    const barW = diff <= 1 ? 0.55 : diff === 2 ? 0.6 : 0.65;
-    spawnSpinner(z, {
-      arms,
-      speed,
-      barW,
-      barD: 0.3,
-      angle0: Math.random() * Math.PI * 2,
-      color: 0xff2d78,
-    });
-  }
-  else if (type === 'double') {
-    // Two gates in quick succession with offset gaps
-    const gapW = rand(1.1, 1.4);
-    const gapH = rand(1.0, 1.3);
-    const cx1 = rand(-1.5, -0.3);
-    const cy1 = rand(-0.8, 0.8);
-    spawnGate(z, { cx: cx1, cy: cy1, hw: gapW, hh: gapH }, { color: dangerColor, accent: accentColor });
-
-    const cx2 = clamp(cx1 + rand(1.2, 2.4) * (Math.random() < 0.5 ? -1 : 1), -1.8, 1.8);
-    const cy2 = clamp(-cy1 + rand(-0.5, 0.5), -1.2, 1.2);
-    spawnGate(z - 18, { cx: cx2, cy: cy2, hw: gapW * 0.95, hh: gapH * 0.95 }, { color: 0xff4466, accent: accentColor });
-    // Extra gap between the pair and next spawn
-    state.spawnZ = z - 18;
+  if (type === 'hurdle') {
+    spawnHurdle(x);
+  } else if (type === 'lowBar') {
+    spawnLowBar(x);
+  } else if (type === 'tall') {
+    spawnTallBlock(x);
+  } else if (type === 'combo') {
+    spawnHurdle(x);
+    spawnLowBar(x + 4.5);
+    state.spawnX = x + 4.5;
   }
 
-  // Next spawn distance
-  let gap = rand(28, 42);
-  if (diff === 0) gap = rand(34, 48);
-  else if (diff === 1) gap = rand(28, 40);
-  else if (diff === 2) gap = rand(24, 36);
-  else if (diff === 3) gap = rand(22, 32);
-  else gap = rand(20, 30);
+  // Spacing
+  let gap = rand(12, 18);
+  if (diff === 0) gap = rand(16, 22);
+  else if (diff === 1) gap = rand(13, 18);
+  else if (diff === 2) gap = rand(11, 16);
+  else if (diff === 3) gap = rand(10, 15);
+  else gap = rand(9, 13);
 
-  // Make it slightly tighter at higher speeds
-  gap -= Math.min(6, d / 400);
-  gap = Math.max(18, gap);
+  state.spawnX += gap;
 
-  state.spawnZ -= gap;
-
-  // Spawn orbs near this hazard
-  maybeSpawnOrbs(z, gap);
+  // Orbs
+  spawnOrbLine(x, gap);
 }
 
-function maybeSpawnOrbs(hazardZ, gap) {
-  // Place 1-3 orbs between hazards, in safe-ish positions
-  const count = Math.random() < 0.7 ? (Math.random() < 0.4 ? 2 : 1) : 0;
+function spawnOrbLine(obstacleX, gap) {
+  // Place a few orbs in the gap
+  const count = Math.random() < 0.6 ? 3 : 2;
+  const start = obstacleX + 3;
+  const end = obstacleX + gap - 2;
+  if (end <= start) return;
   for (let i = 0; i < count; i++) {
-    const oz = hazardZ + rand(6, Math.max(8, gap - 6));
-    const ox = rand(-2.2, 2.2);
-    const oy = rand(-1.8, 1.8);
-    spawnOrb(oz, ox, oy);
+    const t = count === 1 ? 0.5 : i / (count - 1);
+    const ox = start + (end - start) * t;
+    const oy = rand(1.0, 2.2);
+    spawnOrb(ox, oy);
   }
-}
-
-function getSector() {
-  const idx = Math.floor(state.distance / SECTOR_LENGTH) % SECTORS.length;
-  return SECTORS[idx];
-}
-function getSectorIndex() {
-  return Math.floor(state.distance / SECTOR_LENGTH) % SECTORS.length;
-}
-
-function spawnOrb(z, x, y) {
-  // Orb = glowing octahedron + ring
-  const group = new THREE.Group();
-  group.position.set(x, y, z);
-
-  const coreGeo = new THREE.OctahedronGeometry(0.32, 0);
-  const coreMat = new THREE.MeshBasicMaterial({ color: 0x9fffff, transparent: true, opacity: 0.95 });
-  const core = new THREE.Mesh(coreGeo, coreMat);
-  group.add(core);
-
-  const shellGeo = new THREE.OctahedronGeometry(0.5, 0);
-  const shellMat = new THREE.MeshBasicMaterial({ color: 0x00f5ff, transparent: true, opacity: 0.18, wireframe: true });
-  const shell = new THREE.Mesh(shellGeo, shellMat);
-  group.add(shell);
-
-  const ringGeo = new THREE.TorusGeometry(0.55, 0.035, 8, 20);
-  const ringMat = new THREE.MeshBasicMaterial({ color: 0x00f5ff, transparent: true, opacity: 0.45 });
-  const ring = new THREE.Mesh(ringGeo, ringMat);
-  ring.rotation.x = Math.PI / 2;
-  group.add(ring);
-
-  // Glow sprite (simple plane)
-  const glowGeo = new THREE.PlaneGeometry(1.8, 1.8);
-  const glowMat = new THREE.MeshBasicMaterial({
-    color: 0x00f5ff,
-    transparent: true,
-    opacity: 0.08,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
-  const glow = new THREE.Mesh(glowGeo, glowMat);
-  group.add(glow);
-
-  orbGroup.add(group);
-
-  const orb = {
-    z, x, y,
-    mesh: group,
-    collected: false,
-    bobPhase: Math.random() * Math.PI * 2,
-  };
-  orbs.push(orb);
-  return orb;
 }
 
 function spawnStarterOrbs() {
-  // A welcoming line of orbs right in front of the player
-  spawnOrb(camera.position.z - 15, 0, 0);
-  spawnOrb(camera.position.z - 28, 0.8, 0.3);
-  spawnOrb(camera.position.z - 42, -0.6, -0.2);
+  for (let i = 0; i < 5; i++) {
+    spawnOrb(state.px + 8 + i * 3, 1.5);
+  }
 }
 
-function updateHazards(dt, prevCamZ, camZ) {
-  for (let i = hazards.length - 1; i >= 0; i--) {
-    const h = hazards[i];
+/* -------------------- Collision & Pickups -------------------- */
+function getPlayerHitbox() {
+  const height = state.sliding ? 0.95 : 2.1;
+  const hw = 0.3;
+  return {
+    minX: state.px - hw,
+    maxX: state.px + hw,
+    minY: state.py,
+    maxY: state.py + height,
+    hw,
+    height,
+  };
+}
 
-    // Moving gate
-    if (h.type === 'gate' && h.move) {
-      const m = h.move;
-      const t = state.time * m.speed + m.phase;
-      const offset = Math.sin(t) * m.amp;
-      if (m.axis === 'x') {
-        h.group.position.x = offset;
-      } else {
-        h.group.position.y = offset;
+function updateObstacles(dt) {
+  const p = getPlayerHitbox();
+
+  for (let i = obstacles.length - 1; i >= 0; i--) {
+    const o = obstacles[i];
+
+    // collision
+    if (!o.hit && !o.passed && state.mode === 'playing' && state.invuln <= 0) {
+      const overlapX = Math.abs(state.px - o.x) < (p.hw + o.hw);
+      if (overlapX) {
+        let collided = false;
+        if (o.type === 'hurdle' || o.type === 'tall') {
+          // Ground obstacle: hits if player bottom is below obstacle top
+          if (p.minY < o.yMax - 0.05) {
+            collided = true;
+          }
+        } else if (o.type === 'lowBar') {
+          // Overhead obstacle: hits if player top is above bar bottom
+          if (p.maxY > o.yMin + 0.05) {
+            collided = true;
+          }
+        }
+
+        if (collided) {
+          o.hit = true;
+          onPlayerHit(o);
+        }
+      }
+
+      // passed
+      if (state.px > o.x + o.hw + p.hw + 0.2) {
+        o.passed = true;
       }
     }
 
-    // Spinner rotation
-    if (h.type === 'spinner') {
-      h.angle += h.speed * dt;
-      h.group.rotation.z = h.angle;
-    }
-
-    // Collision detection
-    if (!h.hit && !h.passed && state.mode === 'playing' && state.invuln <= 0) {
-      if (h.type === 'gate') {
-        // Check crossing: prevCamZ was > h.z and camZ is <= h.z
-        // (camera moves in negative direction)
-        const crossed = (prevCamZ > h.z && camZ <= h.z) || (Math.abs(camZ - h.z) < 0.4);
-        if (crossed) {
-          // Adjust player position relative to gate group offset (for moving gates)
-          const localPx = state.px - h.group.position.x;
-          const localPy = state.py - h.group.position.y;
-          if (gateCollision(h, localPx, localPy)) {
-            h.hit = true;
-            onPlayerHit(h);
-          } else {
-            // Near miss?
-            if (isNearMissGate(h, localPx, localPy)) {
-              onNearMiss();
-            }
-            h.passed = true;
-          }
-        }
-        // Mark passed if we're well behind
-        if (camZ < h.z - 1.5) h.passed = true;
-      } else if (h.type === 'spinner') {
-        const crossed = (prevCamZ > h.z && camZ <= h.z);
-        const dz = Math.abs(camZ - h.z);
-        if (crossed || dz < 0.7) {
-          const localPx = state.px - h.group.position.x;
-          const localPy = state.py - h.group.position.y;
-          if (spinnerCollision(h, localPx, localPy)) {
-            h.hit = true;
-            onPlayerHit(h);
-          } else if (crossed) {
-            h.passed = true;
-          }
-        }
-        if (camZ < h.z - 1.5) h.passed = true;
-      }
-    }
-
-    // Recycle behind camera
-    if (h.z > camZ + DESPAWN_BEHIND) {
-      hazardGroup.remove(h.group);
-      disposeGroup(h.group);
-      hazards.splice(i, 1);
+    // recycle
+    if (o.x < state.px - OBSTACLE_DESPAWN_BEHIND) {
+      obstacleGroup.remove(o.mesh);
+      disposeObject(o.mesh);
+      obstacles.splice(i, 1);
     }
   }
 }
 
-function updateOrbs(dt, prevCamZ, camZ) {
+function updateOrbs(dt) {
+  const p = getPlayerHitbox();
   for (let i = orbs.length - 1; i >= 0; i--) {
     const o = orbs[i];
     if (o.collected) {
-      // animate collection (scale down)
       o.mesh.scale.multiplyScalar(0.85);
       o.mesh.rotation.y += dt * 8;
       if (o.mesh.scale.x < 0.05) {
         orbGroup.remove(o.mesh);
-        disposeGroup(o.mesh);
+        disposeObject(o.mesh);
         orbs.splice(i, 1);
       }
       continue;
     }
 
-    // Bob and rotate
+    // bob + rotate
     o.mesh.rotation.y += dt * 1.8;
     o.mesh.rotation.x += dt * 0.8;
     o.mesh.position.y = o.y + Math.sin(state.time * 2.2 + o.bobPhase) * 0.12;
-    o.mesh.position.x = o.x + Math.cos(state.time * 1.4 + o.bobPhase) * 0.04;
 
-    // Make the glow face camera
-    const glow = o.mesh.children.find(c => c.geometry && c.geometry.type === 'PlaneGeometry');
-    if (glow) {
-      glow.quaternion.copy(camera.quaternion);
-    }
-
-    // Pickup check
+    // pickup
     if (state.mode === 'playing') {
-      const dx = state.px - o.mesh.position.x;
-      const dy = state.py - o.mesh.position.y;
-      const xyDist = Math.sqrt(dx * dx + dy * dy);
-      // Crossed the orb's z plane this frame?
-      const crossed = (prevCamZ > o.z - 0.5 && camZ <= o.z + 0.5);
-      const closeXY = xyDist < (PICKUP_RADIUS + 0.4);
-      const dz = Math.abs(camZ - o.z);
-      if ((crossed && closeXY) || (dz < 1.6 && xyDist < PICKUP_RADIUS)) {
+      const dx = Math.abs(state.px - o.x);
+      const dy = Math.abs((p.minY + p.height * 0.5) - o.mesh.position.y);
+      if (dx < 0.8 && dy < 1.2) {
         collectOrb(o);
       }
     }
 
-    // Recycle behind camera
-    if (o.z > camZ + DESPAWN_BEHIND) {
+    // recycle
+    if (o.x < state.px - OBSTACLE_DESPAWN_BEHIND) {
       orbGroup.remove(o.mesh);
-      disposeGroup(o.mesh);
+      disposeObject(o.mesh);
       orbs.splice(i, 1);
     }
   }
@@ -1154,12 +1012,11 @@ const particleGroup = new THREE.Group();
 scene.add(particleGroup);
 
 const particles = [];
-const MAX_PARTICLES = 500;
+const MAX_PARTICLES = 450;
 const particleGeo = new THREE.SphereGeometry(0.08, 6, 6);
 
 function spawnParticle(opts) {
   if (particles.length > MAX_PARTICLES) return null;
-  const geo = particleGeo;
   const mat = new THREE.MeshBasicMaterial({
     color: opts.color || 0x00f5ff,
     transparent: true,
@@ -1167,7 +1024,7 @@ function spawnParticle(opts) {
     blending: opts.additive ? THREE.AdditiveBlending : THREE.NormalBlending,
     depthWrite: false,
   });
-  const mesh = new THREE.Mesh(geo, mat);
+  const mesh = new THREE.Mesh(particleGeo, mat);
   const size = opts.size || 1;
   mesh.scale.setScalar(size);
   mesh.userData.baseSize = size;
@@ -1207,61 +1064,43 @@ function spawnBurst({ x, y, z, count = 16, color = 0x00f5ff, speed = 4, life = 0
       color,
       additive,
       drag: 0.96,
-      gravity: 0,
     });
   }
 }
 
-function spawnRingBurst({ x, y, z, count = 18, color = 0x00f5ff, speed = 3, life = 0.7, size = 0.8 }) {
-  const actualCount = settings.quality === 'high' ? count : Math.max(6, Math.floor(count * 0.5));
-  for (let i = 0; i < actualCount; i++) {
-    const a = (i / actualCount) * Math.PI * 2;
-    const sp = speed * (0.7 + Math.random() * 0.4);
-    spawnParticle({
-      x, y, z,
-      vx: Math.cos(a) * sp,
-      vy: Math.sin(a) * sp,
-      vz: (Math.random() - 0.5) * 0.5,
-      life: life * (0.7 + Math.random() * 0.4),
-      size: size * (0.6 + Math.random() * 0.5),
-      color,
-      additive: true,
-      drag: 0.95,
-    });
-  }
-}
-
-function spawnTrailParticle() {
-  if (settings.quality === 'low' && Math.random() > 0.5) return;
-  const spread = 0.25;
-  spawnParticle({
-    x: state.px + (Math.random() - 0.5) * spread,
-    y: state.py + (Math.random() - 0.5) * spread,
-    z: camera.position.z + 1.5 + Math.random() * 0.5,
-    vx: (Math.random() - 0.5) * 0.6,
-    vy: (Math.random() - 0.5) * 0.6,
-    vz: rand(2, 5),
-    life: rand(0.25, 0.55),
-    size: rand(0.35, 0.7),
-    color: 0x00f5ff,
-    additive: true,
-    drag: 0.94,
-  });
-}
-
-function spawnBoostTrail() {
-  const count = settings.quality === 'high' ? 6 : 2;
+function spawnLandingDust(x, y, z) {
+  const count = settings.quality === 'high' ? 10 : 5;
   for (let i = 0; i < count; i++) {
     spawnParticle({
-      x: state.px + (Math.random() - 0.5) * 0.6,
-      y: state.py + (Math.random() - 0.5) * 0.6,
-      z: camera.position.z + 1.2 + Math.random() * 0.8,
-      vx: (Math.random() - 0.5) * 1.5 - state.vx * 0.05,
-      vy: (Math.random() - 0.5) * 1.5 - state.vy * 0.05,
-      vz: rand(6, 14),
-      life: rand(0.25, 0.5),
-      size: rand(0.5, 1.1),
-      color: Math.random() < 0.5 ? 0x00f5ff : 0x88ffff,
+      x: x + (Math.random() - 0.5) * 0.8,
+      y: y + 0.05,
+      z: z + (Math.random() - 0.5) * 0.5,
+      vx: (Math.random() - 0.5) * 2.5,
+      vy: rand(0.5, 2.0),
+      vz: (Math.random() - 0.5) * 1.5,
+      life: rand(0.25, 0.55),
+      size: rand(0.5, 1.0),
+      color: 0xbfd8ff,
+      additive: false,
+      drag: 0.92,
+      gravity: 4,
+    });
+  }
+}
+
+function spawnDashTrail() {
+  const count = settings.quality === 'high' ? 4 : 2;
+  for (let i = 0; i < count; i++) {
+    spawnParticle({
+      x: state.px - 0.4 - Math.random() * 0.4,
+      y: state.py + 0.8 + (Math.random() - 0.5) * 0.8,
+      z: (Math.random() - 0.5) * 0.4,
+      vx: -rand(2, 5),
+      vy: (Math.random() - 0.5) * 1.5,
+      vz: (Math.random() - 0.5) * 1.0,
+      life: rand(0.2, 0.45),
+      size: rand(0.5, 1.0),
+      color: Math.random() < 0.5 ? 0x00f5ff : 0xb388ff,
       additive: true,
       drag: 0.93,
     });
@@ -1285,7 +1124,6 @@ function updateParticles(dt) {
     p.mesh.position.x += p.vx * dt;
     p.mesh.position.y += p.vy * dt;
     p.mesh.position.z += p.vz * dt;
-
     const t = p.life / p.maxLife;
     p.mesh.material.opacity = t * 0.9;
     if (p.shrink) {
@@ -1303,7 +1141,7 @@ function clearParticles() {
   particles.length = 0;
 }
 
-/* -------------------- Game Events -------------------- */
+/* -------------------- Events -------------------- */
 function triggerShake(amount) {
   const setting = settings.shake;
   if (setting === 'off') return;
@@ -1312,134 +1150,96 @@ function triggerShake(amount) {
 }
 
 function triggerDamageFlash() {
-  state.hitFlash = 1;
   damageEl.classList.add('active');
-  // Force reflow-like reset via timeout
-  setTimeout(() => {
-    damageEl.classList.remove('active');
-  }, 90);
+  setTimeout(() => { damageEl.classList.remove('active'); }, 90);
 }
 
-function onPlayerHit(hazard) {
-  if (state.mode !== 'playing') return;
-  if (state.invuln > 0) return;
+function onPlayerHit(obstacle) {
+  if (state.mode !== 'playing' || state.invuln > 0) return;
+  if (state.dashing) return; // dash gives brief protection
 
-  state.shield -= 1;
+  state.lives -= 1;
   state.invuln = INVULN_TIME;
-  triggerShake(0.75);
+  triggerShake(0.7);
   triggerDamageFlash();
   audio.playHit();
-  updateShieldHud();
+  updateLivesHud();
 
-  // Burst particles at player position
   spawnBurst({
-    x: state.px,
-    y: state.py,
-    z: camera.position.z - 2,
-    count: 28,
-    color: 0xff335f,
-    speed: 6,
-    life: 0.9,
-    size: 1.1,
+    x: state.px, y: state.py + 1.0, z: 0,
+    count: 24, color: 0xff335f, speed: 5, life: 0.8, size: 1.0,
   });
   spawnBurst({
-    x: state.px,
-    y: state.py,
-    z: camera.position.z - 2,
-    count: 12,
-    color: 0xffaa55,
-    speed: 4,
-    life: 0.6,
-    size: 0.8,
+    x: state.px, y: state.py + 1.0, z: 0,
+    count: 10, color: 0xffaa55, speed: 3.5, life: 0.6, size: 0.8,
   });
 
-  // Push player slightly away from center of hazard gap danger
-  state.vx *= -0.3;
-  state.vy *= -0.3;
-
-  if (state.shield <= 0) {
-    killPlayer('Hull integrity collapsed.');
+  if (state.lives <= 0) {
+    killPlayer('You hit an obstacle. Shake it off!');
   }
-}
-
-function onNearMiss() {
-  // Small reward/feedback
-  triggerShake(0.12);
-  audio.playNearMiss();
-  spawnBurst({
-    x: state.px,
-    y: state.py,
-    z: camera.position.z - 2.5,
-    count: 6,
-    color: 0xffcc66,
-    speed: 2.5,
-    life: 0.35,
-    size: 0.5,
-  });
 }
 
 function collectOrb(orb) {
   if (orb.collected) return;
   orb.collected = true;
   audio.playPickup();
-
   state.score += ORB_SCORE;
-  // Heal 1 shield if not full
-  if (state.shield < MAX_SHIELD) {
-    state.shield += 1;
-    updateShieldHud();
+
+  if (state.lives < MAX_LIVES && Math.random() < 0.12) {
+    state.lives += 1;
+    updateLivesHud();
   }
 
   spawnBurst({
-    x: orb.mesh.position.x,
-    y: orb.mesh.position.y,
-    z: orb.mesh.position.z,
-    count: 18,
-    color: 0x00f5ff,
-    speed: 4,
-    life: 0.7,
-    size: 0.8,
+    x: orb.mesh.position.x, y: orb.mesh.position.y, z: orb.mesh.position.z,
+    count: 14, color: 0x00f5ff, speed: 3.5, life: 0.6, size: 0.7,
   });
-  spawnRingBurst({
-    x: orb.mesh.position.x,
-    y: orb.mesh.position.y,
-    z: orb.mesh.position.z,
-    count: 14,
-    color: 0x88ffff,
-    speed: 2.5,
-    life: 0.5,
-    size: 0.5,
-  });
+}
+
+function onLanding() {
+  spawnLandingDust(state.px, 0, 0);
+  triggerShake(0.08);
+  // small thump sound
+  audio.playNearMiss();
 }
 
 /* -------------------- HUD -------------------- */
-function updateShieldHud() {
+function updateLivesHud() {
   const pips = hudShield.querySelectorAll('.pip');
   pips.forEach((pip, i) => {
-    pip.classList.toggle('active', i < state.shield);
-    pip.classList.toggle('lost', i >= state.shield);
+    pip.classList.toggle('active', i < state.lives);
+    pip.classList.toggle('lost', i >= state.lives);
   });
 }
 
-function updateBoostHud() {
-  const ratio = 1 - clamp(state.boostCooldown / BOOST_COOLDOWN, 0, 1);
+function updateDashHud() {
+  const ratio = 1 - clamp(state.dashCooldown / DASH_COOLDOWN, 0, 1);
   hudBoostBar.style.transform = `scaleX(${ratio.toFixed(3)})`;
   hudBoostBar.classList.toggle('ready', ratio >= 0.999);
-  btnBoost.classList.toggle('cooldown', ratio < 0.999);
+  if (btnDash) btnDash.classList.toggle('cooldown', ratio < 0.999);
 }
 
 function getScore() {
   return Math.floor(state.distance + state.score);
 }
 
+function getZone() {
+  const idx = Math.min(ZONES.length - 1, Math.floor(state.distance / 300));
+  return ZONES[idx];
+}
+function getZoneIndex() {
+  return Math.min(ZONES.length - 1, Math.floor(state.distance / 300));
+}
+
 function updateHud() {
   const s = getScore();
   hudScore.textContent = String(s);
   hudBest.textContent = String(Math.floor(Math.max(state.best, s)));
-  const sec = getSector();
-  hudSector.textContent = sec.name;
-  hudSector.style.color = sec.accent;
-  hudSector.style.borderColor = sec.accent + '44';
+  const zone = getZone();
+  hudSector.textContent = zone.name;
+  const hex = '#' + zone.accent.toString(16).padStart(6, '0');
+  hudSector.style.color = hex;
+  hudSector.style.borderColor = hex + '44';
 }
 
 function updateFpsHud(dt) {
@@ -1454,42 +1254,25 @@ function updateFpsHud(dt) {
   }
 }
 
-function showHud(show) {
-  hudEl.classList.toggle('hidden', !show);
-}
+function showHud(show) { hudEl.classList.toggle('hidden', !show); }
+function showMenu(show) { menuEl.classList.toggle('hidden', !show); }
+function showSettings(show) { settingsEl.classList.toggle('hidden', !show); }
+function showPause(show) { pauseEl.classList.toggle('hidden', !show); }
+function showGameover(show) { gameoverEl.classList.toggle('hidden', !show); }
 
-function showMenu(show) {
-  menuEl.classList.toggle('hidden', !show);
-}
-
-function showSettings(show) {
-  settingsEl.classList.toggle('hidden', !show);
-}
-
-function showPause(show) {
-  pauseEl.classList.toggle('hidden', !show);
-}
-
-function showGameover(show) {
-  gameoverEl.classList.toggle('hidden', !show);
-}
-
-function syncMenuBest() {
-  menuBest.textContent = `${Math.floor(state.best)} m`;
-}
+function syncMenuBest() { menuBest.textContent = `${Math.floor(state.best)}`; }
 
 /* -------------------- Settings UI -------------------- */
 function initSettingsUI() {
-  // Sliders
   setMusic.value = String(Math.round(settings.music * 100));
   setSfx.value = String(Math.round(settings.sfx * 100));
   syncSlider(setMusic, setMusicVal);
   syncSlider(setSfx, setSfxVal);
 
-  // Toggles
   syncToggle(setShake, settings.shake === 'off' ? 'off' : (settings.shake === 'reduced' ? 'reduced' : 'on'));
   syncToggle(setQuality, settings.quality === 'low' ? 'low' : 'high');
   syncToggle(setFps, settings.showFps ? 'on' : 'off');
+  syncToggle(setView, settings.view === '2d' ? '2d' : '3d');
 
   applySettingsToAudio();
   applyFpsVisibility();
@@ -1498,13 +1281,13 @@ function initSettingsUI() {
 function syncSlider(input, label) {
   const v = parseInt(input.value, 10);
   label.textContent = String(v);
-  const pct = v + '%';
-  input.style.setProperty('--pct', pct);
+  input.style.setProperty('--pct', v + '%');
 }
 
 function syncToggle(btn, value) {
   btn.dataset.value = value;
-  btn.setAttribute('aria-pressed', value === 'on' || value === 'high' ? 'true' : 'false');
+  const on = (value === 'on' || value === 'high' || value === '3d');
+  btn.setAttribute('aria-pressed', on ? 'true' : 'false');
   const label = btn.querySelector('.toggle-label');
   if (label) label.textContent = value.toUpperCase();
 }
@@ -1533,7 +1316,6 @@ setSfx.addEventListener('input', () => {
 });
 
 setShake.addEventListener('click', () => {
-  // cycle: on -> reduced -> off -> on
   const order = ['on', 'reduced', 'off'];
   const idx = order.indexOf(settings.shake);
   settings.shake = order[(idx + 1) % order.length];
@@ -1546,8 +1328,6 @@ setQuality.addEventListener('click', () => {
   settings.quality = settings.quality === 'high' ? 'low' : 'high';
   syncToggle(setQuality, settings.quality);
   applyQuality();
-  // Rebuild stars for quality
-  initStars();
   saveSettings();
   audio.playMenuClick();
 });
@@ -1560,53 +1340,62 @@ setFps.addEventListener('click', () => {
   audio.playMenuClick();
 });
 
+setView.addEventListener('click', () => {
+  settings.view = settings.view === '3d' ? '2d' : '3d';
+  syncToggle(setView, settings.view);
+  applyViewMode();
+  updateCamera(0.016, true);
+  saveSettings();
+  audio.playMenuClick();
+});
+
 /* -------------------- Game Flow -------------------- */
 function resetGame() {
   state.score = 0;
-  state.displayScore = 0;
-  state.shield = MAX_SHIELD;
+  state.lives = MAX_LIVES;
   state.speed = BASE_SPEED;
-  state.boostTimer = 0;
-  state.boostCooldown = 0;
-  state.invuln = 0;
-  state.shake = 0;
-  state.hitFlash = 0;
-  state.time = 0;
   state.distance = 0;
-  state.sectorIndex = 0;
-  state.lastSectorIndex = -1;
+  state.time = 0;
   state.px = 0;
   state.py = 0;
-  state.vx = 0;
   state.vy = 0;
-  state.roll = 0;
-  state.inputX = 0;
-  state.inputY = 0;
-  state.boostQueued = false;
-  state.deathReason = 'Hull integrity collapsed.';
+  state.onGround = true;
+  state.canDoubleJump = true;
+  state.jumpHeld = false;
+  state.sliding = false;
+  state.slideTimer = 0;
+  state.dashing = false;
+  state.dashTimer = 0;
+  state.dashCooldown = 0;
+  state.invuln = 0;
+  state.shake = 0;
+  state.zoneIndex = 0;
+  state.lastZoneIndex = -1;
+  state.jumpQueued = false;
+  state.slideQueued = false;
+  state.dashQueued = false;
+  state.camX = 0;
+  state.camY = 2;
 
-  camera.position.set(0, 0, 5);
-  camera.rotation.set(0, 0, 0);
-  camera.fov = 72;
-  camera.updateProjectionMatrix();
-
-  clearHazards();
+  clearObstacles();
   clearOrbs();
   clearParticles();
-  initStars();
-
+  initWorld();
+  buildPlayer();
   resetSpawning();
   spawnStarterOrbs();
 
-  // Pre-spawn a few hazards so the world is populated
-  for (let i = 0; i < 8; i++) {
-    spawnNextHazard();
+  // pre-spawn a few obstacles
+  for (let i = 0; i < 6; i++) {
+    spawnNextObstacle();
   }
 
-  updateShieldHud();
-  updateBoostHud();
+  updateLivesHud();
+  updateDashHud();
   updateHud();
   damageEl.classList.remove('active');
+  applyViewMode();
+  updateCamera(0.016, true);
 }
 
 async function startGame() {
@@ -1616,7 +1405,6 @@ async function startGame() {
 
   resetGame();
   state.mode = 'playing';
-  state.startedAt = performance.now();
 
   showMenu(false);
   showSettings(false);
@@ -1624,9 +1412,6 @@ async function startGame() {
   showGameover(false);
   showHud(true);
   showTouchControls(true);
-  reticleGroup.visible = true;
-
-  // Lock-like focus hint not needed; just keep pointer free
 }
 
 function pauseGame() {
@@ -1652,7 +1437,6 @@ function quitToMenu() {
   showHud(false);
   showMenu(true);
   showTouchControls(false);
-  reticleGroup.visible = false;
   audio.stopMusic();
   audio.playMenuClick();
   syncMenuBest();
@@ -1660,51 +1444,46 @@ function quitToMenu() {
 }
 
 function resetToMenuScene() {
-  // Keep a pretty background running; reset camera to a gentle drift position
-  clearHazards();
+  clearObstacles();
   clearOrbs();
   clearParticles();
-  camera.position.set(0, 0, 5);
-  camera.rotation.set(0, 0, 0);
-  camera.fov = 72;
-  camera.updateProjectionMatrix();
-  state.distance = 0;
-  state.time = 0;
+  initWorld();
+  buildPlayer();
   state.px = 0;
   state.py = 0;
-  state.vx = 0;
   state.vy = 0;
-  state.roll = 0;
-  state.lastSectorIndex = -1;
-  initStars();
+  state.distance = 0;
+  state.score = 0;
+  state.time = 0;
+  state.speed = 6;
+  state.onGround = true;
+  state.sliding = false;
+  state.dashing = false;
+  state.dashCooldown = 0;
+  state.invuln = 0;
+  state.shake = 0;
   resetSpawning();
-  // Spawn some orbs and hazards for visual interest in menu background
-  for (let i = 0; i < 5; i++) spawnNextHazard();
+  for (let i = 0; i < 4; i++) spawnNextObstacle();
+  applyViewMode();
+  updateCamera(0.016, true);
 }
 
 function killPlayer(reason) {
   if (state.mode !== 'playing') return;
   state.mode = 'dead';
-  state.deathReason = reason || 'Hull integrity collapsed.';
   audio.playDeath();
   audio.stopMusic();
   triggerShake(1.0);
 
-  // Big explosion burst
   spawnBurst({
-    x: state.px, y: state.py, z: camera.position.z - 2,
-    count: 50, color: 0xff335f, speed: 8, life: 1.2, size: 1.4,
+    x: state.px, y: state.py + 1.0, z: 0,
+    count: 40, color: 0xff335f, speed: 7, life: 1.0, size: 1.2,
   });
   spawnBurst({
-    x: state.px, y: state.py, z: camera.position.z - 2,
-    count: 30, color: 0xffaa44, speed: 5, life: 0.9, size: 1.0,
-  });
-  spawnBurst({
-    x: state.px, y: state.py, z: camera.position.z - 2,
-    count: 20, color: 0x00f5ff, speed: 3, life: 1.0, size: 0.7,
+    x: state.px, y: state.py + 1.0, z: 0,
+    count: 20, color: 0x00f5ff, speed: 4, life: 0.8, size: 0.8,
   });
 
-  // Update best
   const finalScore = getScore();
   const isNewBest = finalScore > state.best;
   if (isNewBest) {
@@ -1712,15 +1491,13 @@ function killPlayer(reason) {
     saveBest(state.best);
   }
 
-  // Show gameover after a short delay
   setTimeout(() => {
     if (state.mode !== 'dead') return;
     showHud(false);
     showTouchControls(false);
-    reticleGroup.visible = false;
-    deathReason.textContent = state.deathReason;
-    goScore.textContent = `${finalScore} m`;
-    goBest.textContent = `${Math.floor(state.best)} m`;
+    deathReason.textContent = reason || 'You hit an obstacle. Shake it off!';
+    goScore.textContent = `${finalScore}`;
+    goBest.textContent = `${Math.floor(state.best)}`;
     goNewBest.classList.toggle('hidden', !isNewBest);
     showGameover(true);
     syncMenuBest();
@@ -1732,46 +1509,85 @@ function retryGame() {
   startGame();
 }
 
-/* -------------------- Button Wiring -------------------- */
-function bindButton(btn, fn) {
-  btn.addEventListener('click', (e) => {
-    e.preventDefault();
-    fn();
-  });
+function isTouchDevice() {
+  return window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
+}
+function showTouchControls(show) {
+  const shouldShow = show && isTouchDevice();
+  touchControls.classList.toggle('hidden', !shouldShow);
 }
 
-bindButton(btnPlay, () => { audio.resume(); startGame(); });
-bindButton(btnSettings, () => {
-  audio.resume();
-  audio.playMenuClick();
-  showSettings(true);
-});
-bindButton(btnSettingsClose, () => {
-  audio.playMenuClick();
-  showSettings(false);
-});
-bindButton(btnSettingsDone, () => {
-  audio.playMenuClick();
-  showSettings(false);
-});
-bindButton(btnResetScore, () => {
-  state.best = 0;
-  saveBest(0);
-  syncMenuBest();
-  updateHud();
-  audio.playMenuClick();
-});
-bindButton(btnResume, () => { resumeGame(); });
-bindButton(btnQuit, () => { quitToMenu(); });
-bindButton(btnRetry, () => { retryGame(); });
-bindButton(btnMenu, () => { quitToMenu(); });
+/* -------------------- Camera -------------------- */
+function placeCamera(snap = false) {
+  const targetX = state.px;
+  const targetY = state.py;
 
-// Global first-interaction audio unlock
-window.addEventListener('pointerdown', () => audio.resume(), { once: false });
-window.addEventListener('keydown', () => audio.resume(), { once: false });
+  let camPos, lookPos;
+  if (settings.view === '2d') {
+    // Side view, orthographic
+    camPos = new THREE.Vector3(targetX + 3.5, Math.max(3.2, targetY + 2.5), 30);
+    lookPos = new THREE.Vector3(targetX + 3.5, Math.max(2.0, targetY + 1.5), 0);
+  } else {
+    // 3D perspective
+    camPos = new THREE.Vector3(targetX - 5.5, Math.max(3.0, targetY + 3.2), 8.5);
+    lookPos = new THREE.Vector3(targetX + 4.0, Math.max(1.2, targetY + 1.2), 0);
+  }
 
-// Prevent context menu on long press
-window.addEventListener('contextmenu', (e) => e.preventDefault());
+  if (snap) {
+    camera.position.copy(camPos);
+    state.camX = camera.position.x;
+    state.camY = camera.position.y;
+  } else {
+    camera.position.x = damp(camera.position.x, camPos.x, 5, 1/60);
+    camera.position.y = damp(camera.position.y, camPos.y, 5, 1/60);
+    camera.position.z = damp(camera.position.z, camPos.z, 5, 1/60);
+  }
+
+  // We'll use lookAt each frame in update
+  camera.userData.lookTarget = lookPos;
+}
+
+function updateCamera(dt, snap = false) {
+  const targetX = state.px;
+  const targetY = state.py;
+
+  let desiredPos, desiredLook;
+  if (settings.view === '2d') {
+    desiredPos = { x: targetX + 3.5, y: Math.max(3.5, targetY + 2.8), z: 30 };
+    desiredLook = { x: targetX + 3.5, y: Math.max(2.2, targetY + 1.8), z: 0 };
+  } else {
+    desiredPos = { x: targetX - 5.5, y: Math.max(3.2, targetY + 3.5), z: 8.5 };
+    desiredLook = { x: targetX + 5.0, y: Math.max(1.2, targetY + 1.0), z: 0 };
+  }
+
+  if (snap) {
+    camera.position.set(desiredPos.x, desiredPos.y, desiredPos.z);
+    camera.userData.lookX = desiredLook.x;
+    camera.userData.lookY = desiredLook.y;
+    camera.userData.lookZ = desiredLook.z;
+  } else {
+    camera.position.x = damp(camera.position.x, desiredPos.x, 6, dt);
+    camera.position.y = damp(camera.position.y, desiredPos.y, 4, dt);
+    camera.position.z = damp(camera.position.z, desiredPos.z, 4, dt);
+    camera.userData.lookX = damp(camera.userData.lookX ?? desiredLook.x, desiredLook.x, 6, dt);
+    camera.userData.lookY = damp(camera.userData.lookY ?? desiredLook.y, desiredLook.y, 4, dt);
+    camera.userData.lookZ = damp(camera.userData.lookZ ?? desiredLook.z, desiredLook.z, 4, dt);
+  }
+
+  camera.lookAt(camera.userData.lookX, camera.userData.lookY, camera.userData.lookZ);
+
+  // Shake
+  if (state.shake > 0) {
+    state.shake = Math.max(0, state.shake - dt * state.shakeDecay);
+  }
+  const s = state.shake * state.shake;
+  const mult = settings.shake === 'off' ? 0 : (settings.shake === 'reduced' ? 0.35 : 1);
+  const amount = s * 0.5 * mult;
+  if (amount > 0.0005) {
+    camera.position.x += (Math.random() * 2 - 1) * amount;
+    camera.position.y += (Math.random() * 2 - 1) * amount;
+  }
+}
 
 /* -------------------- Input -------------------- */
 const keys = new Set();
@@ -1780,14 +1596,12 @@ window.addEventListener('keydown', (e) => {
   const key = e.key.toLowerCase();
   keys.add(key);
 
-  // Prevent page scrolling for game keys
-  if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' ', 'shift', 'escape'].includes(key)) {
+  if ([' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift', 'w', 'a', 's', 'd'].includes(key)) {
     e.preventDefault();
   }
 
   if (e.repeat) return;
 
-  // Start / retry shortcuts
   if (key === 'enter') {
     if (state.mode === 'menu' && settingsEl.classList.contains('hidden')) {
       startGame();
@@ -1805,153 +1619,130 @@ window.addEventListener('keydown', (e) => {
     else if (state.mode === 'paused') resumeGame();
   }
 
-  // Boost
-  if (key === ' ' || key === 'shift') {
-    if (state.mode === 'playing') tryBoost();
+  if (state.mode === 'playing') {
+    if (key === ' ' || key === 'w' || key === 'arrowup') {
+      triggerJump();
+    }
+    if (key === 's' || key === 'arrowdown') {
+      triggerSlide();
+    }
+    if (key === 'shift' || key === 'd' || key === 'arrowright') {
+      triggerDash();
+    }
   }
 });
 
 window.addEventListener('keyup', (e) => {
-  keys.delete(e.key.toLowerCase());
+  const key = e.key.toLowerCase();
+  keys.delete(key);
+  if (key === ' ' || key === 'w' || key === 'arrowup') {
+    state.jumpHeld = false;
+  }
 });
 
-function readKeyboardInput() {
-  let x = 0;
-  let y = 0;
-  if (keys.has('a') || keys.has('arrowleft')) x -= 1;
-  if (keys.has('d') || keys.has('arrowright')) x += 1;
-  if (keys.has('w') || keys.has('arrowup')) y += 1;
-  if (keys.has('s') || keys.has('arrowdown')) y -= 1;
-
-  // Normalize diagonal
-  if (x !== 0 && y !== 0) {
-    const inv = 1 / Math.sqrt(x * x + y * y);
-    x *= inv;
-    y *= inv;
+function triggerJump() {
+  if (state.mode !== 'playing') return;
+  if (state.sliding) {
+    // cancel slide into jump
+    state.sliding = false;
+    state.slideTimer = 0;
   }
-  return { x, y };
+  if (state.onGround) {
+    state.vy = JUMP_VELOCITY;
+    state.onGround = false;
+    state.canDoubleJump = true;
+    state.jumpHeld = true;
+    audio.playBoost(); // reuse whoosh as jump sound
+    spawnBurst({
+      x: state.px, y: 0.2, z: 0,
+      count: 8, color: 0x00f5ff, speed: 2.5, life: 0.4, size: 0.6,
+    });
+  } else if (state.canDoubleJump) {
+    state.vy = DOUBLE_JUMP_VELOCITY;
+    state.canDoubleJump = false;
+    state.jumpHeld = true;
+    audio.playBoost();
+    spawnBurst({
+      x: state.px, y: state.py + 0.5, z: 0,
+      count: 10, color: 0x7dffea, speed: 3, life: 0.45, size: 0.7,
+    });
+  }
 }
 
-function tryBoost() {
+function triggerSlide() {
   if (state.mode !== 'playing') return;
-  if (state.boostCooldown > 0) return;
-  if (state.boostTimer > 0) return;
-  state.boostTimer = BOOST_DURATION;
-  state.boostCooldown = BOOST_COOLDOWN;
+  if (!state.onGround) {
+    // fast-fall / drop
+    state.vy = Math.min(state.vy, -18);
+    return;
+  }
+  if (state.sliding) return;
+  state.sliding = true;
+  state.slideTimer = SLIDE_DURATION;
+  audio.playMenuClick();
+}
+
+function triggerDash() {
+  if (state.mode !== 'playing') return;
+  if (state.dashCooldown > 0 || state.dashing) return;
+  state.dashing = true;
+  state.dashTimer = DASH_DURATION;
+  state.dashCooldown = DASH_COOLDOWN;
   audio.playBoost();
-  triggerShake(0.18);
-  // Burst of particles
+  triggerShake(0.15);
   spawnBurst({
-    x: state.px,
-    y: state.py,
-    z: camera.position.z + 0.5,
-    count: 16,
-    color: 0x00f5ff,
-    speed: 5,
-    life: 0.5,
-    size: 0.9,
+    x: state.px, y: state.py + 0.8, z: 0,
+    count: 12, color: 0xb388ff, speed: 4, life: 0.4, size: 0.8,
   });
 }
 
-/* -------------------- Touch / Joystick -------------------- */
-const joystick = {
-  active: false,
-  pointerId: null,
-  startX: 0,
-  startY: 0,
-  dx: 0,
-  dy: 0,
-  maxRadius: 42,
-};
-
-function setJoystickKnob(dx, dy) {
-  joystickKnob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+/* -------------------- Touch Buttons -------------------- */
+function bindPressButton(btn, onPress, onRelease) {
+  btn.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    audio.resume();
+    btn.classList.add('pressed');
+    btn.setPointerCapture(e.pointerId);
+    onPress();
+  });
+  btn.addEventListener('pointerup', (e) => {
+    e.preventDefault();
+    btn.classList.remove('pressed');
+    if (onRelease) onRelease();
+  });
+  btn.addEventListener('pointercancel', () => {
+    btn.classList.remove('pressed');
+    if (onRelease) onRelease();
+  });
+  btn.addEventListener('pointerleave', () => {
+    btn.classList.remove('pressed');
+  });
 }
 
-function resetJoystick() {
-  joystick.active = false;
-  joystick.pointerId = null;
-  joystick.dx = 0;
-  joystick.dy = 0;
-  setJoystickKnob(0, 0);
+bindPressButton(btnJump, () => triggerJump(), () => { state.jumpHeld = false; });
+bindPressButton(btnSlide, () => triggerSlide(), null);
+bindPressButton(btnDash, () => triggerDash(), null);
+
+/* -------------------- Button Wiring -------------------- */
+function bindButton(btn, fn) {
+  btn.addEventListener('click', (e) => { e.preventDefault(); fn(); });
 }
 
-joystickZone.addEventListener('pointerdown', (e) => {
-  e.preventDefault();
-  audio.resume();
-  joystick.active = true;
-  joystick.pointerId = e.pointerId;
-  joystickZone.setPointerCapture(e.pointerId);
-  const rect = joystickBase.getBoundingClientRect();
-  joystick.startX = rect.left + rect.width / 2;
-  joystick.startY = rect.top + rect.height / 2;
-  updateJoystickFromPointer(e.clientX, e.clientY);
-});
+bindButton(btnPlay, () => { audio.resume(); startGame(); });
+bindButton(btnSettings, () => { audio.resume(); audio.playMenuClick(); showSettings(true); });
+bindButton(btnSettingsClose, () => { audio.playMenuClick(); showSettings(false); });
+bindButton(btnSettingsDone, () => { audio.playMenuClick(); showSettings(false); });
+bindButton(btnResetScore, () => { state.best = 0; saveBest(0); syncMenuBest(); updateHud(); audio.playMenuClick(); });
+bindButton(btnResume, () => { resumeGame(); });
+bindButton(btnQuit, () => { quitToMenu(); });
+bindButton(btnRetry, () => { retryGame(); });
+bindButton(btnMenu, () => { quitToMenu(); });
 
-joystickZone.addEventListener('pointermove', (e) => {
-  if (!joystick.active || e.pointerId !== joystick.pointerId) return;
-  e.preventDefault();
-  updateJoystickFromPointer(e.clientX, e.clientY);
-});
+window.addEventListener('pointerdown', () => audio.resume(), { once: false });
+window.addEventListener('keydown', () => audio.resume(), { once: false });
+window.addEventListener('contextmenu', (e) => e.preventDefault());
 
-joystickZone.addEventListener('pointerup', (e) => {
-  if (e.pointerId !== joystick.pointerId) return;
-  e.preventDefault();
-  resetJoystick();
-});
-joystickZone.addEventListener('pointercancel', (e) => {
-  if (e.pointerId !== joystick.pointerId) return;
-  resetJoystick();
-});
-
-function updateJoystickFromPointer(clientX, clientY) {
-  const dx = clientX - joystick.startX;
-  const dy = clientY - joystick.startY;
-  const dist = Math.sqrt(dx * dx + dy * dy);
-  const maxR = joystick.maxRadius;
-  const clampedDist = Math.min(dist, maxR);
-  const nx = dist > 0 ? dx / dist : 0;
-  const ny = dist > 0 ? dy / dist : 0;
-  joystick.dx = nx * (clampedDist / maxR);
-  joystick.dy = ny * (clampedDist / maxR);
-  setJoystickKnob(nx * clampedDist, ny * clampedDist);
-}
-
-function readJoystickInput() {
-  if (!joystick.active) return { x: 0, y: 0 };
-  // Screen Y is inverted: dragging up means negative dy but we want positive y (up)
-  return { x: joystick.dx, y: -joystick.dy };
-}
-
-/* Boost button */
-btnBoost.addEventListener('pointerdown', (e) => {
-  e.preventDefault();
-  e.stopPropagation();
-  audio.resume();
-  btnBoost.classList.add('pressed');
-  tryBoost();
-  btnBoost.setPointerCapture(e.pointerId);
-});
-btnBoost.addEventListener('pointerup', (e) => {
-  e.preventDefault();
-  btnBoost.classList.remove('pressed');
-});
-btnBoost.addEventListener('pointercancel', () => {
-  btnBoost.classList.remove('pressed');
-});
-btnBoost.addEventListener('pointerleave', () => {
-  btnBoost.classList.remove('pressed');
-});
-
-function isTouchDevice() {
-  return window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
-}
-function showTouchControls(show) {
-  const shouldShow = show && isTouchDevice();
-  touchControls.classList.toggle('hidden', !shouldShow);
-}
-
-// Prevent page scroll/zoom gestures during gameplay, but allow scrolling inside panels.
 document.addEventListener('touchmove', (e) => {
   if (e.target && e.target.closest && e.target.closest('.panel')) return;
   e.preventDefault();
@@ -1959,296 +1750,194 @@ document.addEventListener('touchmove', (e) => {
 
 /* -------------------- Update -------------------- */
 function update(dt) {
-  // Always update FPS
   updateFpsHud(dt);
 
-  if (state.mode === 'paused') {
-    // Keep rendering but don't advance gameplay
-    return;
-  }
-
-  if (state.mode === 'menu') {
-    updateMenuIdle(dt);
-    return;
-  }
-
-  if (state.mode === 'dead') {
-    updateDead(dt);
-    return;
-  }
-
+  if (state.mode === 'paused') return;
+  if (state.mode === 'menu') { updateMenuIdle(dt); return; }
+  if (state.mode === 'dead') { updateDead(dt); return; }
   if (state.mode !== 'playing') return;
 
   state.time += dt;
 
-  // Input
-  const kb = readKeyboardInput();
-  const js = readJoystickInput();
-  let ix = clamp(kb.x + js.x, -1, 1);
-  let iy = clamp(kb.y + js.y, -1, 1);
-
-  // Deadzone for joystick noise
-  const mag = Math.sqrt(ix * ix + iy * iy);
-  if (mag < 0.08) { ix = 0; iy = 0; }
-  else if (mag > 1) { ix /= mag; iy /= mag; }
-
-  // Smooth velocity
-  const targetVx = ix * STRAFE_SPEED;
-  const targetVy = iy * STRAFE_SPEED;
-  state.vx = damp(state.vx, targetVx, STRAFE_LERP, dt);
-  state.vy = damp(state.vy, targetVy, STRAFE_LERP, dt);
-
-  state.px += state.vx * dt;
-  state.py += state.vy * dt;
-
-  // Clamp to bounds
-  state.px = clamp(state.px, -BOUNDS, BOUNDS);
-  state.py = clamp(state.py, -BOUNDS, BOUNDS);
-
-  // Boost
-  if (state.boostTimer > 0) {
-    state.boostTimer -= dt;
-    if (state.boostTimer < 0) state.boostTimer = 0;
-    spawnBoostTrail();
-  }
-  if (state.boostCooldown > 0) {
-    state.boostCooldown -= dt;
-    if (state.boostCooldown < 0) state.boostCooldown = 0;
-  }
-
-  // Speed
-  const boostActive = state.boostTimer > 0;
-  const targetSpeed = Math.min(MAX_SPEED, BASE_SPEED + state.distance * 0.0045);
+  // Speed ramp
+  const targetSpeed = Math.min(MAX_SPEED, BASE_SPEED + state.distance * SPEED_RAMP);
   state.speed = damp(state.speed, targetSpeed, 0.8, dt);
-  const effectiveSpeed = state.speed * (boostActive ? BOOST_MULT : 1);
+
+  // Dash
+  let speedMult = 1;
+  if (state.dashing) {
+    state.dashTimer -= dt;
+    speedMult = DASH_SPEED_MULT;
+    spawnDashTrail();
+    if (state.dashTimer <= 0) {
+      state.dashing = false;
+      state.dashTimer = 0;
+    }
+  }
+  if (state.dashCooldown > 0) {
+    state.dashCooldown -= dt;
+    if (state.dashCooldown < 0) state.dashCooldown = 0;
+  }
+
+  // Slide
+  if (state.sliding) {
+    state.slideTimer -= dt;
+    if (state.slideTimer <= 0) {
+      state.sliding = false;
+      state.slideTimer = 0;
+    }
+  }
+
+  // Jump / gravity
+  const wasOnGround = state.onGround;
+  if (!state.onGround) {
+    state.vy -= GRAVITY * dt;
+    // variable jump height: if released early while going up, cut velocity
+    if (!state.jumpHeld && state.vy > 0) {
+      state.vy -= GRAVITY * (1 / JUMP_CUT_MULT - 1) * dt * 0.6;
+    }
+    if (state.vy < MAX_FALL_SPEED) state.vy = MAX_FALL_SPEED;
+    state.py += state.vy * dt;
+    if (state.py <= 0) {
+      state.py = 0;
+      state.vy = 0;
+      state.onGround = true;
+      state.canDoubleJump = true;
+      if (!wasOnGround) onLanding();
+    }
+  }
 
   // Move forward
-  const prevCamZ = camera.position.z;
-  camera.position.z -= effectiveSpeed * dt;
-  state.distance += effectiveSpeed * dt;
+  const move = state.speed * speedMult * dt;
+  state.px += move;
+  state.distance += move;
 
-  // Camera position follows player
-  camera.position.x = state.px;
-  camera.position.y = state.py;
-
-  // Camera roll based on lateral movement
-  const targetRoll = -state.vx * 0.018;
-  state.roll = damp(state.roll, targetRoll, 6, dt);
-  camera.rotation.z = state.roll;
-
-  // FOV kick
-  const targetFov = boostActive ? 84 : 72;
-  camera.fov = damp(camera.fov, targetFov, 8, dt);
-  camera.updateProjectionMatrix();
-
-  // Invulnerability timer
-  if (state.invuln > 0) {
-    state.invuln -= dt;
-    if (state.invuln < 0) state.invuln = 0;
+  // Spawn
+  while (state.spawnX < state.px + OBSTACLE_SPAWN_AHEAD) {
+    spawnNextObstacle();
   }
 
-  // Spawn ahead
-  while (state.spawnZ > camera.position.z - SPAWN_AHEAD) {
-    spawnNextHazard();
-  }
-
-  // Update hazards & orbs
-  updateHazards(dt, prevCamZ, camera.position.z);
-  updateOrbs(dt, prevCamZ, camera.position.z);
-
-  // Ambient trail particles (light)
-  if (Math.random() < (settings.quality === 'high' ? 0.4 : 0.15)) {
-    spawnTrailParticle();
-  }
-
-  // Particles
+  // Update entities
+  updateObstacles(dt);
+  updateOrbs(dt);
   updateParticles(dt);
 
-  // Shake
-  updateShake(dt);
+  // World
+  updateWorld(state.px);
 
-  // Sector change
-  const secIdx = getSectorIndex();
-  if (secIdx !== state.lastSectorIndex) {
-    if (state.lastSectorIndex !== -1) {
-      onSectorChange(secIdx);
-    }
-    state.lastSectorIndex = secIdx;
-  }
+  // Player animation
+  const runPhase = state.time * state.speed * 1.2;
+  animatePlayer(dt, runPhase);
+  playerGroup.position.x = state.px;
+  const crouchOffset = state.sliding ? -0.75 : 0;
+  playerGroup.position.y = state.py + crouchOffset;
+  // Face forward (+X). Our character is built facing +Z by default; rotate to face +X.
+  playerGroup.rotation.y = Math.PI / 2;
+
+  // Camera
+  updateCamera(dt);
 
   // HUD
   updateHud();
-  updateBoostHud();
+  updateDashHud();
+
+  // Invuln
+  if (state.invuln > 0) {
+    state.invuln -= dt;
+    if (state.invuln < 0) state.invuln = 0;
+    // flicker player
+    playerGroup.visible = Math.floor(state.time * 18) % 2 === 0;
+  } else {
+    playerGroup.visible = true;
+  }
+
+  // Zone
+  const zoneIdx = getZoneIndex();
+  if (zoneIdx !== state.lastZoneIndex) {
+    if (state.lastZoneIndex !== -1) {
+      onZoneChange(zoneIdx);
+    }
+    state.lastZoneIndex = zoneIdx;
+  }
 
   // Music intensity
   const intensity = clamp((state.speed - BASE_SPEED) / (MAX_SPEED - BASE_SPEED), 0, 1);
   audio.setMusicIntensity(intensity);
 
-  // World
-  const sector = getSector();
-  updateTunnel(camera.position.z, sector.color);
-  updateStars(camera.position.z);
-  updateReticle();
-
-  // Background color / fog follow sector
-  updateSceneColor(sector, dt);
+  // Scene color
+  updateSceneColor(dt);
 }
 
 function updateMenuIdle(dt) {
   state.time += dt;
-  // Slow forward drift
-  camera.position.z -= 6 * dt;
-  // Gentle sway
-  camera.position.x = Math.sin(state.time * 0.35) * 0.8;
-  camera.position.y = Math.cos(state.time * 0.28) * 0.5;
-  camera.rotation.z = Math.sin(state.time * 0.25) * 0.015;
-  camera.fov = damp(camera.fov, 72, 2, dt);
-  camera.updateProjectionMatrix();
+  state.px += 3.5 * dt;
+  state.distance += 3.5 * dt;
 
-  // Keep spawning/recycling for endless background
-  while (state.spawnZ > camera.position.z - SPAWN_AHEAD) {
-    spawnNextHazard();
+  updateWorld(state.px);
+  const runPhase = state.time * 6;
+  animatePlayer(dt, runPhase);
+  playerGroup.position.x = state.px;
+  playerGroup.position.y = 0;
+  playerGroup.rotation.y = Math.PI / 2;
+  playerGroup.visible = true;
+
+  // spawn obstacles to make background interesting
+  while (state.spawnX < state.px + OBSTACLE_SPAWN_AHEAD) {
+    spawnNextObstacle();
   }
-
-  // Animate hazards (spinners / moving gates) and recycle
-  for (let i = hazards.length - 1; i >= 0; i--) {
-    const h = hazards[i];
-    if (h.type === 'spinner') {
-      h.angle += h.speed * dt;
-      h.group.rotation.z = h.angle;
-    }
-    if (h.type === 'gate' && h.move) {
-      const m = h.move;
-      const t = state.time * m.speed + m.phase;
-      const offset = Math.sin(t) * m.amp;
-      if (m.axis === 'x') h.group.position.x = offset;
-      else h.group.position.y = offset;
-    }
-    if (h.z > camera.position.z + DESPAWN_BEHIND) {
-      hazardGroup.remove(h.group);
-      disposeGroup(h.group);
-      hazards.splice(i, 1);
+  // recycle
+  for (let i = obstacles.length - 1; i >= 0; i--) {
+    if (obstacles[i].x < state.px - OBSTACLE_DESPAWN_BEHIND) {
+      obstacleGroup.remove(obstacles[i].mesh);
+      disposeObject(obstacles[i].mesh);
+      obstacles.splice(i, 1);
     }
   }
-
-  // Animate orbs and recycle
   for (let i = orbs.length - 1; i >= 0; i--) {
-    const o = orbs[i];
-    o.mesh.rotation.y += dt * 1.8;
-    o.mesh.rotation.x += dt * 0.8;
-    o.mesh.position.y = o.y + Math.sin(state.time * 2.2 + o.bobPhase) * 0.12;
-    o.mesh.position.x = o.x + Math.cos(state.time * 1.4 + o.bobPhase) * 0.04;
-    const glow = o.mesh.children.find(c => c.geometry && c.geometry.type === 'PlaneGeometry');
-    if (glow) glow.quaternion.copy(camera.quaternion);
-    if (o.z > camera.position.z + DESPAWN_BEHIND) {
-      orbGroup.remove(o.mesh);
-      disposeGroup(o.mesh);
+    if (orbs[i].x < state.px - OBSTACLE_DESPAWN_BEHIND) {
+      orbGroup.remove(orbs[i].mesh);
+      disposeObject(orbs[i].mesh);
       orbs.splice(i, 1);
     }
   }
-
-  // Ambient particles
-  if (Math.random() < 0.08) {
-    spawnParticle({
-      x: rand(-3, 3),
-      y: rand(-2.5, 2.5),
-      z: camera.position.z - rand(10, 60),
-      vx: rand(-0.2, 0.2),
-      vy: rand(0.1, 0.4),
-      vz: rand(1, 3),
-      life: rand(1.5, 3),
-      size: rand(0.2, 0.5),
-      color: 0x00f5ff,
-      additive: true,
-      drag: 0.99,
-    });
-  }
   updateParticles(dt);
-  updateShake(dt);
+  updateCamera(dt);
 
-  const sector = SECTORS[0];
-  updateTunnel(camera.position.z, sector.color);
-  updateStars(camera.position.z);
-  updateSceneColor(sector, dt);
+  // keep player in a safe spot in menu (no collisions)
+  updateSceneColor(dt);
 }
 
 function updateDead(dt) {
   state.time += dt;
-  // Slow drift forward
-  camera.position.z -= 2 * dt;
-  // Gently settle toward center
-  state.px = damp(state.px, 0, 1.5, dt);
-  state.py = damp(state.py, 0, 1.5, dt);
-  camera.position.x = state.px;
-  camera.position.y = state.py;
-
-  updateShake(dt);
   updateParticles(dt);
-
-  // Gentle camera settle
-  camera.rotation.z = damp(camera.rotation.z, 0, 2, dt);
-  camera.fov = damp(camera.fov, 68, 2, dt);
-  camera.updateProjectionMatrix();
-
-  const sector = getSector();
-  updateTunnel(camera.position.z, sector.color);
-  updateStars(camera.position.z);
-  updateSceneColor(sector, dt);
+  updateCamera(dt);
+  playerGroup.visible = true;
+  updateSceneColor(dt);
 }
 
-function updateShake(dt) {
-  if (state.shake > 0) {
-    state.shake = Math.max(0, state.shake - dt * state.shakeDecay);
-  }
-  const s = state.shake * state.shake; // quadratic falloff
-  const mult = settings.shake === 'off' ? 0 : (settings.shake === 'reduced' ? 0.35 : 1);
-  const amount = s * 0.55 * mult;
-  if (amount > 0.0005) {
-    const ox = (Math.random() * 2 - 1) * amount;
-    const oy = (Math.random() * 2 - 1) * amount;
-    camera.position.x += ox;
-    camera.position.y += oy;
-    // subtle roll shake
-    camera.rotation.z += (Math.random() * 2 - 1) * amount * 0.05;
-  }
-}
-
-function updateSceneColor(sector, dt) {
-  const targetFog = new THREE.Color(sector.fog);
-  scene.fog.color.lerp(targetFog, 0.04);
-  scene.background.lerp(targetFog, 0.04);
-}
-
-function onSectorChange(idx) {
-  state.sectorIndex = idx;
+function onZoneChange(idx) {
   audio.playSector();
-  // A little celebratory burst
+  triggerShake(0.12);
   spawnBurst({
-    x: state.px,
-    y: state.py,
-    z: camera.position.z - 6,
-    count: 20,
-    color: SECTORS[idx].color,
-    speed: 4,
-    life: 1.0,
-    size: 0.9,
+    x: state.px, y: state.py + 1.5, z: 0,
+    count: 18, color: ZONES[idx].accent, speed: 4, life: 0.9, size: 0.8,
   });
-  // Brief shake
-  triggerShake(0.15);
 }
 
-/* -------------------- Visibility / Pause on blur -------------------- */
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden && state.mode === 'playing') {
-    pauseGame();
-  }
-});
+function updateSceneColor(dt) {
+  const zone = getZone();
+  const targetFog = new THREE.Color(zone.fog);
+  scene.fog.color.lerp(targetFog, 0.03);
+  scene.background.lerp(targetFog, 0.03);
+  backGlow.color.lerp(new THREE.Color(zone.accent), 0.03);
+}
 
+/* -------------------- Visibility -------------------- */
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && state.mode === 'playing') pauseGame();
+});
 window.addEventListener('blur', () => {
-  // On desktop, pause when window loses focus during play
-  if (state.mode === 'playing') {
-    pauseGame();
-  }
+  if (state.mode === 'playing') pauseGame();
 });
 
 /* -------------------- Main Loop -------------------- */
@@ -2256,10 +1945,8 @@ let lastTime = performance.now();
 
 function frame(now) {
   requestAnimationFrame(frame);
-
   const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
   lastTime = now;
-
   update(dt);
   renderer.render(scene, camera);
 }
@@ -2268,8 +1955,7 @@ function frame(now) {
 function boot() {
   initSettingsUI();
   syncMenuBest();
-  initTunnel();
-  initStars();
+  applyViewMode();
   resetToMenuScene();
   showMenu(true);
   showHud(false);
@@ -2278,7 +1964,6 @@ function boot() {
   showGameover(false);
   showTouchControls(false);
 
-  // Start the render loop
   requestAnimationFrame((now) => {
     lastTime = now;
     requestAnimationFrame(frame);
