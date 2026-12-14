@@ -62,7 +62,3 @@ Then visit `http://localhost:8765`.
 - [Three.js](https://threejs.org/) (vendored, MIT license) for 3D rendering
 - [Orbitron](https://fonts.google.com/specimen/Orbitron) (SIL Open Font License) for typography
 - Vanilla JavaScript ES modules, HTML, and CSS — no bundler required
-
-## Notes
-
-The original request asked for a native C++ build if possible. A web-based implementation was chosen as the reliable, portable option that runs everywhere (desktop and mobile browsers) while still delivering a polished, 3D, 60fps experience.
